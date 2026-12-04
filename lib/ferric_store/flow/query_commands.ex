@@ -4,6 +4,7 @@ defmodule FerricStore.Flow.QueryCommands do
     ArgumentValidator,
     CommandRuntime,
     HistoryResponse,
+    OmittedPayloads,
     Payload,
     QueryBuilder,
     QueryCollectionCommands,
@@ -43,18 +44,13 @@ defmodule FerricStore.Flow.QueryCommands do
         {:history, :history}
       )
 
-  def claim_due(client, type, opts),
-    do:
-      identified_request(
-        client,
-        :claim_due,
-        :flow_claim_due,
-        :type,
-        type,
-        opts,
-        &Payload.claim_due_payload(type, &1),
-        :claims
-      )
+  def claim_due(client, type, opts) do
+    payload = &Payload.claim_due_payload(type, &1)
+
+    client
+    |> identified_request(:claim_due, :flow_claim_due, :type, type, opts, payload, :claims)
+    |> OmittedPayloads.fill(client, opts)
+  end
 
   def search(client, opts \\ []),
     do: QueryCollectionCommands.execute(client, :search, opts, &QueryBuilder.search/1)

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Queue and workflow claims returned `"payload" => nil` for a payload above
+  64 KiB: a claim returns such payloads as a reference, and the SDK never read
+  it. `Flow.claim_due/3`, and with it `Queue.claim/2`, `Queue.run_once/3` and
+  `Workflow.claim/3`, now read every omitted payload in one
+  `FLOW.VALUE.MGET` per batch, so `job["payload"]` is whole; a claim that
+  passes `payload_max_bytes:` keeps its limit and the record's
+  `"payload_ref"` and `"payload_size"`. README section on large payloads.
+
 - Connect to a server that serves only some commands, such as the
   workflow-only ferricstore2 node. The connection contract now checks each
   schema and opcode a server advertises in HELLO and no longer refuses one
