@@ -300,6 +300,39 @@ the complete handoff pattern. `step_continue/3` remains available only as a
 deprecated low-level migration API: use `advance/3` for state-only changes and
 `step/3` for durable closure results.
 
+### Large payloads
+
+Payloads up to the request limit work like small ones. Reads return a payload
+inline up to 64 KiB and the server keeps larger ones on disk; a claim fetches
+those by reference in one extra request per batch, so `Queue.run_once/3`,
+`Queue.claim/2` and `Workflow.claim/3` always give the whole payload:
+
+```elixir
+docs = FerricStore.Queue.new(client, "index-documents", worker: "indexer-1")
+
+# About 500 KB.
+FerricStore.Queue.enqueue(docs, "doc-1", payload: handbook_text)
+
+FerricStore.Queue.run_once(docs, fn job ->
+  words = job["payload"] |> String.split() |> length() # the whole document
+  "indexed #{words} words"
+end)
+```
+
+A claim that passes `payload_max_bytes:` keeps its limit: a larger payload
+stays out, with `"payload_omitted" => true`, its `"payload_size"` and its
+`"payload_ref"`, which `FerricStore.Flow.value_mget/3` reads:
+
+```elixir
+[job] = FerricStore.Flow.claim_due(client, "doc", state: "queued", worker: "w",
+  include_record: true, payload_max_bytes: 1_000, limit: 1)
+
+[payload] =
+  FerricStore.Flow.value_mget(client, [job["payload_ref"]], max_bytes: job["payload_size"])
+```
+
+Keep data beyond the request limit in object storage and pass a reference.
+
 ### 7. Store and fetch named values
 
 Use named values/value refs when different states need different pieces of data.
