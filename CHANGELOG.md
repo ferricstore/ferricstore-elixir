@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.15.0 - 2026-12-04
+
 - Queue and workflow claims returned `"payload" => nil` for a payload above
   64 KiB: a claim returns such payloads as a reference, and the SDK never read
   it. `Flow.claim_due/3`, and with it `Queue.claim/2`, `Queue.run_once/3` and
