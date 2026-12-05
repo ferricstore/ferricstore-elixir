@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Flow forks (server 0.12.25+). `FerricStore.Flow.Fork.fork/3` copies a Flow
+  as it stood at a history event into isolated runs of a fork group's arm;
+  `Fork.get/3` summarizes a group by arm and `Fork.cancel/3` closes it.
+  `Flow.claim_due/3` takes `fork_group:` and `fork_arm:` to claim one arm
+  (not with a partition). `FerricStore.SDK.Flow` has `fork/3`, `fork_get/3`
+  and `fork_cancel/3` for opcodes 0x0259-0x025B.
+
 ## 0.15.0 - 2026-12-04
 
 - Queue and workflow claims returned `"payload" => nil` for a payload above

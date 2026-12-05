@@ -140,6 +140,22 @@ defmodule FerricStore.Flow.Options.MutationSchema do
          :drop_values,
          :override_values
        ] ++ @codec ++ @transport},
+    fork:
+      {[:to_event, :group, :arm],
+       [
+         :to_event,
+         :group,
+         :arm,
+         :count,
+         :partition_key,
+         :expected_version,
+         :run_at_ms,
+         :ttl_ms,
+         :attributes,
+         :now_ms
+       ] ++ @codec ++ @transport},
+    fork_cancel: {[], [:reason | @transport]},
+    fork_get: {[], @transport},
     signal:
       {[:signal],
        [

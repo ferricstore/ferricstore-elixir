@@ -362,6 +362,29 @@ history = FerricStore.Flow.history(client, "order-1")
 History is for debugging and audit. Handlers should use claimed job data and
 requested values, not history replay.
 
+To rerun a step under new code without touching the run, fork it at a history
+event (server 0.12.25+). Forks go to an isolated lane that only claims naming
+the fork group and arm see:
+
+```elixir
+{:ok, fork} =
+  FerricStore.Flow.Fork.fork(client, "order-1",
+    to_event: event_id,
+    group: "bench-retry-fix",
+    arm: "b",
+    count: 5
+  )
+
+FerricStore.Flow.claim_due(client, "order",
+  worker: "bench-v2",
+  state: "charging",
+  fork_group: "bench-retry-fix",
+  fork_arm: "b"
+)
+
+{:ok, %{arms: arms}} = FerricStore.Flow.Fork.get(client, "bench-retry-fix")
+```
+
 ### 9. Index one state metadata key
 
 State metadata is stored per flow state. A flow type may choose one state

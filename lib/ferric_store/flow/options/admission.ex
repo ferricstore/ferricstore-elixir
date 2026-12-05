@@ -5,7 +5,7 @@ defmodule FerricStore.Flow.Options.Admission do
   alias FerricStore.OptionList
 
   @max_options 64
-  @mutation_operations ~w(create create_many transition complete complete_many retry fail cancel signal)a
+  @mutation_operations ~w(create create_many transition complete complete_many retry fail cancel signal fork fork_get fork_cancel)a
 
   @spec validate(atom(), term()) :: :ok | {:error, term()}
   def validate(operation, opts) do
@@ -75,11 +75,28 @@ defmodule FerricStore.Flow.Options.Admission do
         {:error, {:conflicting_flow_options, :claim_due, [:partition_key, :partition_keys]}}
 
       true ->
-        :ok
+        reject_conflicting_fork_options(opts)
     end
   end
 
   defp reject_conflicting_options(_operation, _opts), do: :ok
+
+  # A fork claim names its arm with both options and takes the group's partition.
+  defp reject_conflicting_fork_options(opts) do
+    fork? = Keyword.has_key?(opts, :fork_group)
+
+    cond do
+      fork? != Keyword.has_key?(opts, :fork_arm) ->
+        {:error, {:missing_flow_options, :claim_due, [:fork_arm, :fork_group]}}
+
+      fork? and
+          (Keyword.has_key?(opts, :partition_key) or Keyword.has_key?(opts, :partition_keys)) ->
+        {:error, {:conflicting_flow_options, :claim_due, [:fork_group, :partition_key]}}
+
+      true ->
+        :ok
+    end
+  end
 
   defp schema(operation) when operation in @mutation_operations,
     do: MutationSchema.fetch!(operation)

@@ -51,6 +51,8 @@ defmodule FerricStore.Flow.Payload.Query do
     |> put_if_present("value_max_bytes", Keyword.get(opts, :value_max_bytes))
     |> put_if_present("reclaim_expired", Keyword.get(opts, :reclaim_expired))
     |> put_if_present("reclaim_ratio", Keyword.get(opts, :reclaim_ratio))
+    |> put_if_present("fork_group", Keyword.get(opts, :fork_group))
+    |> put_if_present("fork_arm", Keyword.get(opts, :fork_arm))
   end
 
   defp put_claim_state(map, opts) do

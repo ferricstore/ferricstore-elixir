@@ -12,6 +12,7 @@ defmodule FerricStore.Flow.Options.MapPreparer do
       :create,
       :create_many,
       :fail,
+      :fork,
       :failures,
       :list,
       :retry,

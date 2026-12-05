@@ -66,6 +66,7 @@ defmodule FerricStore.Protocol.CommandSpec.FlowProperties do
       :flow_effect_reserve,
       :flow_extend_lease,
       :flow_fail,
+      :flow_fork,
       :flow_get,
       :flow_governance_ledger,
       :flow_history,
