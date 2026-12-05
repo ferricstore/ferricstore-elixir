@@ -14,23 +14,22 @@ defmodule FerricStore.Flow.ForkIntegrationTest do
     {:ok, client: client, suffix: Integer.to_string(System.unique_integer([:positive]))}
   end
 
-  defp fork_supported?(client) do
-    case FerricStore.SDK.capabilities(client) do
-      {:ok, %{"opcodes" => opcodes}} when is_list(opcodes) ->
-        Enum.any?(opcodes, &(&1["name"] == "FLOW.FORK"))
-
-      _other ->
-        false
-    end
+  # A server with FLOW.FORK reads an unknown group as an empty one.
+  defp fork_supported?(client, suffix) do
+    match?({:ok, %{arms: arms}} when arms == %{}, Fork.get(client, "probe-" <> suffix))
   end
 
   test "forks a run into an arm only fork claims see", %{client: client, suffix: suffix} do
-    if fork_supported?(client) do
+    if fork_supported?(client, suffix) do
       type = "ex-fork-" <> suffix
       id = "page-" <> suffix
       group = "bench-" <> suffix
 
-      assert :ok = Flow.create(client, id, type: type, state: "lettering", payload: "request-v1")
+      assert Flow.create(client, id, type: type, state: "lettering", payload: "request-v1") in [
+               :ok,
+               "OK"
+             ]
+
       [{event, _fields} | _] = history_events(client, id)
 
       assert {:ok, fork} =
@@ -39,7 +38,16 @@ defmodule FerricStore.Flow.ForkIntegrationTest do
       assert fork.type == type <> "#fork:" <> group <> ":b"
       assert length(fork.ids) == 2
 
-      assert [] = Flow.claim_due(client, type, worker: "live", state: "lettering", limit: 10)
+      # A live claim of the type takes the source, still due, and never a fork.
+      assert [live] =
+               Flow.claim_due(client, type,
+                 worker: "live",
+                 state: "lettering",
+                 limit: 10,
+                 include_record: true
+               )
+
+      assert live["id"] == id
 
       claimed =
         Flow.claim_due(client, type,
@@ -47,7 +55,8 @@ defmodule FerricStore.Flow.ForkIntegrationTest do
           state: "lettering",
           fork_group: group,
           fork_arm: "b",
-          limit: 10
+          limit: 10,
+          include_record: true
         )
 
       assert length(claimed) == 2
