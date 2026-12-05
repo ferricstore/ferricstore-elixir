@@ -20,11 +20,13 @@ defmodule FerricStore.Flow.Options.NumericRules do
         :signal,
         :transition,
         :value_put,
-        :stuck
+        :stuck,
+        :fork
       ],
       older_than_ms: [:stuck],
       payload_max_bytes: [:claim_due, :get, :history, :value_mget],
-      run_at_ms: [:create, :create_many, :retry, :signal, :transition],
+      run_at_ms: [:create, :create_many, :retry, :signal, :transition, :fork],
+      expected_version: [:fork],
       to_ms: [:history | @ordered_queries],
       to_version: [:history],
       value_max_bytes: [:claim_due, :value_mget]
@@ -33,10 +35,10 @@ defmodule FerricStore.Flow.Options.NumericRules do
 
   def positive_exact do
     %{
-      count: @ordered_queries ++ [:history, :stuck],
+      count: @ordered_queries ++ [:history, :stuck, :fork],
       lease_ms: [:claim_due],
       limit: [:claim_due],
-      ttl_ms: [:cancel, :complete, :complete_many, :fail, :value_put]
+      ttl_ms: [:cancel, :complete, :complete_many, :fail, :value_put, :fork]
     }
   end
 

@@ -5,7 +5,7 @@ defmodule FerricStore.Flow.Options.Admission do
   alias FerricStore.OptionList
 
   @max_options 64
-  @mutation_operations ~w(create create_many transition complete complete_many retry fail cancel signal)a
+  @mutation_operations ~w(create create_many transition complete complete_many retry fail cancel signal fork fork_get fork_cancel)a
 
   @spec validate(atom(), term()) :: :ok | {:error, term()}
   def validate(operation, opts) do
@@ -73,6 +73,13 @@ defmodule FerricStore.Flow.Options.Admission do
 
       Keyword.has_key?(opts, :partition_key) and Keyword.has_key?(opts, :partition_keys) ->
         {:error, {:conflicting_flow_options, :claim_due, [:partition_key, :partition_keys]}}
+
+      Keyword.has_key?(opts, :fork_group) != Keyword.has_key?(opts, :fork_arm) ->
+        {:error, {:missing_flow_options, :claim_due, [:fork_arm, :fork_group]}}
+
+      Keyword.has_key?(opts, :fork_group) and
+          (Keyword.has_key?(opts, :partition_key) or Keyword.has_key?(opts, :partition_keys)) ->
+        {:error, {:conflicting_flow_options, :claim_due, [:fork_group, :partition_key]}}
 
       true ->
         :ok

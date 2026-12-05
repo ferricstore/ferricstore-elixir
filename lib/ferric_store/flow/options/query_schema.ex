@@ -53,7 +53,9 @@ defmodule FerricStore.Flow.Options.QuerySchema do
          :reclaim_ratio,
          :include_record,
          :include_state,
-         :include_attributes
+         :include_attributes,
+         :fork_group,
+         :fork_arm
        ] ++ @codec ++ @transport},
     policy_set:
       {[],
