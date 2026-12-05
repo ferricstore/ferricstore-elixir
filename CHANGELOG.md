@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.16.0 - 2026-12-05
+
 - Flow forks (server 0.12.25+). `FerricStore.Flow.Fork.fork/3` copies a Flow
   as it stood at a history event into isolated runs of a fork group's arm;
   `Fork.get/3` summarizes a group by arm and `Fork.cancel/3` closes it.
