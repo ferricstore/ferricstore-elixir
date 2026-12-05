@@ -390,7 +390,7 @@ defmodule FerricStore.ClientIntegrationTest do
       |> Enum.uniq()
       |> Enum.sort()
 
-    assert length(commands) == 67
+    assert length(commands) == 70
 
     Enum.each(commands, fn command ->
       case CommandSpec.fetch(command) do
@@ -1885,6 +1885,10 @@ defmodule FerricStore.ClientIntegrationTest do
 
   defp flow_unsafe_invocation_functions do
     [
+      # Server 0.12.25+; older images refuse the opcodes.
+      :fork,
+      :fork_get,
+      :fork_cancel,
       :spawn_children,
       :retention_cleanup,
       :step_continue,

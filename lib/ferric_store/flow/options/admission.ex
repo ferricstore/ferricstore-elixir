@@ -74,10 +74,22 @@ defmodule FerricStore.Flow.Options.Admission do
       Keyword.has_key?(opts, :partition_key) and Keyword.has_key?(opts, :partition_keys) ->
         {:error, {:conflicting_flow_options, :claim_due, [:partition_key, :partition_keys]}}
 
-      Keyword.has_key?(opts, :fork_group) != Keyword.has_key?(opts, :fork_arm) ->
+      true ->
+        reject_conflicting_fork_options(opts)
+    end
+  end
+
+  defp reject_conflicting_options(_operation, _opts), do: :ok
+
+  # A fork claim names its arm with both options and takes the group's partition.
+  defp reject_conflicting_fork_options(opts) do
+    fork? = Keyword.has_key?(opts, :fork_group)
+
+    cond do
+      fork? != Keyword.has_key?(opts, :fork_arm) ->
         {:error, {:missing_flow_options, :claim_due, [:fork_arm, :fork_group]}}
 
-      Keyword.has_key?(opts, :fork_group) and
+      fork? and
           (Keyword.has_key?(opts, :partition_key) or Keyword.has_key?(opts, :partition_keys)) ->
         {:error, {:conflicting_flow_options, :claim_due, [:fork_group, :partition_key]}}
 
@@ -85,8 +97,6 @@ defmodule FerricStore.Flow.Options.Admission do
         :ok
     end
   end
-
-  defp reject_conflicting_options(_operation, _opts), do: :ok
 
   defp schema(operation) when operation in @mutation_operations,
     do: MutationSchema.fetch!(operation)
