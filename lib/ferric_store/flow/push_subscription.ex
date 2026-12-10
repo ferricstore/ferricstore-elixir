@@ -4,7 +4,8 @@ defmodule FerricStore.Flow.PushSubscription do
 
   Start with `FerricStore.Flow.open_push_subscription/3`, receive job batches with
   `recv/2`, replenish credits with `grant_credits/3` (defaulting to zero-RTT
-  `FLAG_NO_REPLY`), and tear down cleanly with `close/2`.
+  `FLAG_NO_REPLY`), and tear down cleanly with `close/2`. Opening one on a server that
+  does not advertise `flow_push_batch_v1` returns `{:error, :flow_push_unsupported}`.
   """
 
   use GenServer
@@ -65,7 +66,7 @@ defmodule FerricStore.Flow.PushSubscription do
          {:ok, claim} <- PushOptions.build_claim_payload(type, opts),
          {:ok, sub_id, credits, max_batch} <- PushOptions.subscription_params(opts),
          {:ok, conn, _endpoint} <- PushConnection.open(target, self(), opts) do
-      case PushConnection.subscribe(conn, sub_id, credits, max_batch, claim, timeout) do
+      case subscribe(conn, sub_id, credits, max_batch, claim, timeout) do
         :ok ->
           {:ok,
            %__MODULE__{
@@ -75,13 +76,20 @@ defmodule FerricStore.Flow.PushSubscription do
              codec: Keyword.get(opts, :codec, Raw)
            }}
 
+        # `{:error, _}`, unlike `{:stop, _}`, ends this process normally, so a
+        # failed start returns the error instead of killing the linked caller.
         {:error, reason} ->
           Connection.close(conn)
-          {:stop, reason}
+          {:error, reason}
       end
-    else
-      {:error, reason} -> {:stop, reason}
     end
+  end
+
+  defp subscribe(conn, sub_id, credits, max_batch, claim, timeout) do
+    if Map.get(Connection.compact_response_codecs(conn, timeout), @push_batch_opcode) ==
+         "flow_push_batch_v1",
+       do: PushConnection.subscribe(conn, sub_id, credits, max_batch, claim, timeout),
+       else: {:error, :flow_push_unsupported}
   end
 
   @impl true

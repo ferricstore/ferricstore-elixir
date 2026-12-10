@@ -48,7 +48,6 @@ defmodule FerricStore.Flow do
   def failures(client, type, opts \\ []), do: QueryCommands.failures(client, type, opts)
   def by_parent(client, id, opts \\ []), do: QueryCommands.by_parent(client, id, opts)
   def by_root(client, id, opts \\ []), do: QueryCommands.by_root(client, id, opts)
-
   def by_correlation(client, id, opts \\ []), do: QueryCommands.by_correlation(client, id, opts)
   def stuck(client, type, opts \\ []), do: QueryCommands.stuck(client, type, opts)
 
@@ -64,7 +63,8 @@ defmodule FerricStore.Flow do
   def query_indexes(client, index_id \\ nil, opts \\ []),
     do: QueryCommands.query_indexes(client, index_id, opts)
 
-  @doc "Deep-patches a Flow type policy and returns its typed snapshot. Pass `replace: true` or `expected_generation` for CAS."
+  @doc "Deep-patches a Flow type policy and returns its typed snapshot. Pass `replace: true` for full replacement, or `expected_generation` " <>
+         "from a prior `FerricStore.Flow.PolicySnapshot` for compare-and-swap. CAS mutations are never retried automatically."
   @spec policy_set(pid(), binary(), keyword()) ::
           FerricStore.Flow.PolicySnapshot.t()
           | {:error, FerricStore.Error.t() | FerricStore.Flow.StalePolicyGenerationError.t()}

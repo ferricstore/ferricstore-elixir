@@ -40,6 +40,10 @@ defmodule FerricStore.SDK.Native.ConnectionClient do
   def capacity(pid, timeout \\ @default_timeout) when is_pid(pid),
     do: GenServer.call(pid, :capacity, ConnectionTimers.call_timeout(timeout))
 
+  @spec compact_response_codecs(pid(), timeout()) :: %{optional(non_neg_integer()) => binary()}
+  def compact_response_codecs(pid, timeout \\ @default_timeout) when is_pid(pid),
+    do: GenServer.call(pid, :compact_response_codecs, ConnectionTimers.call_timeout(timeout))
+
   @spec cancel(pid(), pid(), reference(), timeout()) ::
           :ok | {:error, :connection_closed | :timeout}
   def cancel(pid, reply_to, tag, timeout \\ @default_timeout)

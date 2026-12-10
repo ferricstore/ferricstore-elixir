@@ -29,6 +29,9 @@ defmodule FerricStore.SDK.Native.ConnectionCallRuntime do
     {:reply, capacity, state}
   end
 
+  def handle(:compact_response_codecs, _from, state),
+    do: {:reply, state.encoder.compact_response_codecs, state}
+
   def handle({:request, opcode, payload, lane_id, timeout, deadline}, from, state) do
     case ConnectionRequest.submit(
            state,
