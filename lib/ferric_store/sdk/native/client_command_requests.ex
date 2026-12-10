@@ -1,9 +1,8 @@
 defmodule FerricStore.SDK.Native.ClientCommandRequests do
   @moduledoc false
 
-  alias FerricStore.Protocol.Opcodes
-  alias FerricStore.Protocol.RequestContextCodec
-  alias FerricStore.{RequestContext, RouteKey}
+  alias FerricStore.{CommandRouting, RequestContext, RouteKey}
+  alias FerricStore.Protocol.{Opcodes, RequestContextCodec}
   alias FerricStore.SDK.Native.{ClientRequestAdmission, CoordinatorCall}
 
   @default_timeout 5_000
@@ -26,7 +25,7 @@ defmodule FerricStore.SDK.Native.ClientCommandRequests do
 
   defp execute(client, command, args, context) do
     with :ok <- RequestContext.ensure_active(context),
-         {:ok, route} <- command_route(RequestContext.options(context)),
+         {:ok, route} <- command_route(command, args, RequestContext.options(context)),
          :ok <- ClientRequestAdmission.admit_command_args(args, context),
          :ok <- RequestContext.ensure_active(context),
          {:ok, payload} <-
@@ -54,16 +53,27 @@ defmodule FerricStore.SDK.Native.ClientCommandRequests do
     end
   end
 
-  defp command_route(opts) do
+  defp command_route(command, args, opts) do
     case RouteKey.from_options(opts, [:key]) do
       {:ok, key} ->
         with :ok <- reject_routed_options(opts), do: {:ok, {:routed, key}}
 
       :none ->
-        {:ok, :control}
+        auto_route(command, args, opts)
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  defp auto_route(command, args, opts) do
+    if Keyword.has_key?(opts, :lane_id) or Keyword.has_key?(opts, :endpoint) do
+      {:ok, :control}
+    else
+      case CommandRouting.single_route_key(command, args) do
+        {:ok, key} -> {:ok, {:routed, key}}
+        :none -> {:ok, :control}
+      end
     end
   end
 

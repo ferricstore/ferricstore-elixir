@@ -25,6 +25,27 @@ defmodule FerricStore.SDK.Native.ClientSupervisor do
     end
   end
 
+  @doc false
+  @spec start_link_with_starter((pid(), pid(), :ets.tid() -> {:ok, pid()} | {:error, term()})) ::
+          GenServer.on_start()
+  def start_link_with_starter(starter) when is_function(starter, 3) do
+    owner = self()
+    endpoint = :ets.new(__MODULE__, [:set, :protected, read_concurrency: true])
+
+    case Supervisor.start_link(__MODULE__, {:empty, endpoint}) do
+      {:ok, supervisor} ->
+        :ok = ClientEndpoint.register_client(endpoint, supervisor)
+
+        case starter.(supervisor, owner, endpoint) do
+          {:ok, _supervisor} = started -> started
+          {:error, _reason} = error -> ClientEndpoint.delete(endpoint, error)
+        end
+
+      {:error, _reason} = error ->
+        ClientEndpoint.delete(endpoint, error)
+    end
+  end
+
   @impl true
   def init({:empty, endpoint}) do
     ClientIdentity.mark(:topology_aware, endpoint)

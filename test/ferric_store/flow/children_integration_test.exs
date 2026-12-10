@@ -91,4 +91,37 @@ defmodule FerricStore.Flow.ChildrenIntegrationTest do
     assert ok.id == id <> ":ok"
     assert Workflow.child_results(parent, joined, group_id: "absent") == nil
   end
+
+  test "per-child state, priority, attributes and values reach each child", %{client: client} do
+    suffix = Integer.to_string(System.unique_integer([:positive]))
+    parent = Workflow.new(client, "ex-children-fields-" <> suffix, initial_state: "dispatch")
+    id = "ex-children-fields:" <> suffix
+    Workflow.start(parent, id)
+    [job] = Workflow.claim(parent, "dispatch", limit: 1)
+
+    assert "OK" ==
+             Workflow.wait_for_children(
+               parent,
+               job,
+               [
+                 %{
+                   id: id <> ":child",
+                   type: "ex-children-fields-child-" <> suffix,
+                   state: "ready",
+                   priority: 2,
+                   run_at_ms: System.system_time(:millisecond) + 60_000,
+                   attributes: %{region: "eu"},
+                   values: %{input: "in-1"}
+                 }
+               ],
+               wait_state: "waiting",
+               success: "joined",
+               failure: "failed"
+             )
+
+    child = FerricStore.Flow.get(client, id <> ":child", partition_key: job["partition_key"])
+
+    assert %{"state" => "ready", "priority" => 2, "attributes" => %{"region" => "eu"}} = child
+    assert Map.has_key?(child["value_refs"], "input")
+  end
 end

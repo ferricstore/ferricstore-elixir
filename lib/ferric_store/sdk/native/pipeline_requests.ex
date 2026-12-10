@@ -3,7 +3,13 @@ defmodule FerricStore.SDK.Native.PipelineRequests do
 
   alias FerricStore.{AsyncDelivery, AsyncRequest, RequestContext, RequestOptions}
   alias FerricStore.Protocol.{Opcodes, PipelineRequest}
-  alias FerricStore.SDK.Native.{CoordinatorCall, PipelineAdmission, RequestRetrySafety}
+
+  alias FerricStore.SDK.Native.{
+    CoordinatorCall,
+    PipelineAdmission,
+    PipelineExecution,
+    RequestRetrySafety
+  }
 
   @default_timeout 5_000
   @max_pipeline_commands 100_000
@@ -28,11 +34,7 @@ defmodule FerricStore.SDK.Native.PipelineRequests do
         options: pipeline_options
       }
 
-      CoordinatorCall.submit(
-        client,
-        {:request, Opcodes.pipeline(), payload, context},
-        call_timeout(context)
-      )
+      PipelineExecution.submit(client, commands, pipeline_options, payload, context)
     end
   end
 
@@ -80,13 +82,8 @@ defmodule FerricStore.SDK.Native.PipelineRequests do
     ref
   end
 
-  defp command_count(commands, context) do
-    PipelineAdmission.admit(
-      commands,
-      @max_pipeline_commands,
-      RequestContext.budget(context)
-    )
-  end
+  defp command_count(commands, context),
+    do: PipelineAdmission.admit(commands, @max_pipeline_commands, RequestContext.budget(context))
 
   defp validate_pipeline_options(options) do
     with :ok <- validate_pipeline_option_container(options),

@@ -13,7 +13,7 @@ defmodule FerricStore.Flow.Children do
 
   alias FerricStore.Codec.Raw
   alias FerricStore.Flow
-  alias FerricStore.Flow.{ChildGroupReader, ChildGroupResults, ClaimNormalizer}
+  alias FerricStore.Flow.{ChildGroupReader, ChildGroupResults, ChildSpecEncoder, ClaimNormalizer}
   alias FerricStore.{Result, SDK, Types}
 
   @transport [:timeout]
@@ -68,10 +68,12 @@ defmodule FerricStore.Flow.Children do
 
   @doc false
   def spawn_payload(job, children, opts) do
+    codec = Keyword.get(opts, :codec, Raw)
+
     with {:ok, claim} <- claim(job),
          {:ok, states} <- required_states(opts),
          {:ok, wait} <- wait_mode(Keyword.get(opts, :wait, :all)),
-         {:ok, encoded} <- encode_children(children, Keyword.get(opts, :codec, Raw)) do
+         {:ok, encoded} <- ChildSpecEncoder.encode_children(children, codec) do
       payload =
         claim
         |> Map.merge(states)
@@ -84,6 +86,7 @@ defmodule FerricStore.Flow.Children do
         |> put_option("on_parent_closed", Keyword.get(opts, :on_parent_closed))
         |> put_raw("max_active_ms", Keyword.get(opts, :max_active_ms))
         |> put_option("now_ms", Keyword.get(opts, :now_ms))
+        |> ChildSpecEncoder.put_shared_options(opts, codec)
 
       {:ok, payload}
     end
@@ -121,45 +124,6 @@ defmodule FerricStore.Flow.Children do
   defp wait_mode(wait) when wait in [:all, "all"], do: {:ok, "all"}
   defp wait_mode(wait) when wait in [:any, "any"], do: {:ok, "any"}
   defp wait_mode(wait), do: {:error, {:invalid_child_wait, wait}}
-
-  defp encode_children([], _codec), do: {:error, {:invalid_children, :empty}}
-
-  defp encode_children(children, codec) when is_list(children) do
-    children
-    |> Enum.reduce_while({:ok, []}, fn child, {:ok, acc} ->
-      case encode_child(child, codec) do
-        {:ok, encoded} -> {:cont, {:ok, [encoded | acc]}}
-        :error -> {:halt, {:error, {:invalid_child, child}}}
-      end
-    end)
-    |> case do
-      {:ok, encoded} -> {:ok, Enum.reverse(encoded)}
-      error -> error
-    end
-  end
-
-  defp encode_children(children, _codec), do: {:error, {:invalid_children, children}}
-
-  defp encode_child(child, codec) when is_list(child) or is_map(child) do
-    child = Map.new(child)
-
-    with id when is_binary(id) and id != "" <- Map.get(child, :id),
-         type when is_binary(type) and type != "" <- Map.get(child, :type) do
-      encoded =
-        %{"id" => id, "type" => type}
-        |> put_option("payload", encode_payload(codec, Map.get(child, :payload)))
-        |> put_option("partition_key", Map.get(child, :partition_key))
-
-      {:ok, encoded}
-    else
-      _invalid -> :error
-    end
-  end
-
-  defp encode_child(_child, _codec), do: :error
-
-  defp encode_payload(_codec, nil), do: nil
-  defp encode_payload(codec, payload), do: codec.encode(payload)
 
   defp put_raw(map, _key, nil), do: map
   defp put_raw(map, key, value), do: Map.put(map, key, value)

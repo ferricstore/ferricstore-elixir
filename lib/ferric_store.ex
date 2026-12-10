@@ -24,6 +24,7 @@ defmodule FerricStore do
   end
 
   defdelegate start_link(opts \\ []), to: Client
+  defdelegate embedded(opts), to: FerricStore.Embedded, as: :start_link
   defdelegate connect!(opts \\ []), to: Client
   defdelegate close(client), to: Client
   defdelegate close(client, timeout), to: Client

@@ -2,10 +2,18 @@ defmodule FerricStore.Flow.CompleteAndClaim do
   @moduledoc false
 
   alias FerricStore.Codec.Raw
-  alias FerricStore.Flow.{ArgumentValidator, ClaimResponseDecoder, Payload, Response}
+
+  alias FerricStore.Flow.{
+    ArgumentValidator,
+    ClaimResponseDecoder,
+    CompleteAndClaimFallback,
+    Payload,
+    Response
+  }
+
   alias FerricStore.Protocol
   alias FerricStore.Protocol.FlowPushCodec
-  alias FerricStore.{RequestContext, Result, Types}
+  alias FerricStore.{RequestContext, Result}
   alias FerricStore.SDK.Native.PreparedRequests
 
   @default_timeout 5_000
@@ -31,7 +39,7 @@ defmodule FerricStore.Flow.CompleteAndClaim do
         Protocol.custom_payload(body),
         context
       )
-      |> decode_result(opts, context)
+      |> decode_result(client, jobs, type, opts, context)
     else
       {:error, reason} -> Result.error(reason)
     end
@@ -44,7 +52,7 @@ defmodule FerricStore.Flow.CompleteAndClaim do
     do: Result.error({:invalid_flow_options, opts})
 
   defp build_complete_payload(jobs, opts) do
-    with {:ok, items} <- normalize_complete_items(jobs, []) do
+    with {:ok, items} <- CompleteAndClaimFallback.normalize_complete_items(jobs, []) do
       return_mode =
         if Keyword.get(opts, :return_ok_on_success, true), do: "OK_ON_SUCCESS", else: nil
 
@@ -101,15 +109,27 @@ defmodule FerricStore.Flow.CompleteAndClaim do
     {:ok, RequestContext.new(request_opts, @default_timeout)}
   end
 
-  defp decode_result({:ok, {complete_section, claim_section}}, opts, context) do
+  defp decode_result(
+         {:ok, {complete_section, claim_section}},
+         _client,
+         _jobs,
+         _type,
+         opts,
+         context
+       ) do
     completed = decode_complete_section(complete_section)
     claimed = decode_claim_section(claim_section, opts, context)
     %{completed: completed, claimed: claimed}
   end
 
-  defp decode_result({:error, reason}, _opts, _context), do: Result.error(reason)
+  defp decode_result({:error, reason}, client, jobs, type, opts, _context) do
+    case CompleteAndClaimFallback.maybe_fallback(reason, client, jobs, type, opts) do
+      {:fallback, result} -> result
+      :no_fallback -> Result.error(reason)
+    end
+  end
 
-  defp decode_result(other, _opts, _context),
+  defp decode_result(other, _client, _jobs, _type, _opts, _context),
     do: Result.error({:invalid_flow_response, %{operation: :complete_and_claim, value: other}})
 
   defp decode_complete_section({:ok, value}), do: value
@@ -129,62 +149,6 @@ defmodule FerricStore.Flow.CompleteAndClaim do
 
   defp decode_claim_section({:error, {status, message}}, _opts, _context),
     do: Result.error({Map.get(@status_atoms, status, :error), message})
-
-  defp normalize_complete_items([], acc), do: {:ok, Enum.reverse(acc)}
-
-  defp normalize_complete_items([item | rest], acc) do
-    case normalize_item(item) do
-      {:ok, normalized} -> normalize_complete_items(rest, [normalized | acc])
-      {:error, _reason} = error -> error
-    end
-  end
-
-  defp normalize_complete_items(_improper, _acc),
-    do: {:error, {:invalid_batch_items, :improper_list}}
-
-  defp normalize_item({id, lease_token, fencing_token} = item) do
-    if valid_item_fields?(id, lease_token, fencing_token),
-      do: {:ok, [id, lease_token, fencing_token]},
-      else: {:error, {:invalid_flow_complete_many_item, item}}
-  end
-
-  defp normalize_item({id, partition_key, lease_token, fencing_token} = item) do
-    if valid_item_fields?(id, lease_token, fencing_token) and non_empty_binary?(partition_key),
-      do: {:ok, [id, partition_key, lease_token, fencing_token]},
-      else: {:error, {:invalid_flow_complete_many_item, item}}
-  end
-
-  defp normalize_item(%{} = job) do
-    id = Types.get(job, "id")
-    lease_token = Types.get(job, "lease_token")
-    fencing_token = Types.get(job, "fencing_token")
-    partition_key = Types.get(job, "partition_key")
-
-    if valid_item_fields?(id, lease_token, fencing_token) do
-      normalize_partitioned_item(id, partition_key, lease_token, fencing_token, job)
-    else
-      {:error, {:invalid_flow_complete_many_item, job}}
-    end
-  end
-
-  defp normalize_item(item), do: {:error, {:invalid_flow_complete_many_item, item}}
-
-  defp normalize_partitioned_item(id, nil, lease_token, fencing_token, _job),
-    do: {:ok, [id, lease_token, fencing_token]}
-
-  defp normalize_partitioned_item(id, pk, lease_token, fencing_token, _job)
-       when is_binary(pk) and pk != "",
-       do: {:ok, [id, pk, lease_token, fencing_token]}
-
-  defp normalize_partitioned_item(_id, _pk, _lease, _fencing, job),
-    do: {:error, {:invalid_flow_complete_many_item, job}}
-
-  defp valid_item_fields?(id, lease_token, fencing_token) do
-    non_empty_binary?(id) and non_empty_binary?(lease_token) and
-      is_integer(fencing_token) and fencing_token >= 0
-  end
-
-  defp non_empty_binary?(value), do: is_binary(value) and value != ""
 
   defp put_if_present(map, _key, nil), do: map
   defp put_if_present(map, key, value), do: Map.put(map, key, value)

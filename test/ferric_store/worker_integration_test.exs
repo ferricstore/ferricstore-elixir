@@ -1,0 +1,125 @@
+defmodule FerricStore.WorkerIntegrationTest do
+  # Queue.Worker and Workflow.Worker against a live server.
+  use ExUnit.Case, async: false
+
+  alias FerricStore.{Queue, Workflow}
+  alias FerricStore.Queue.Worker, as: QueueWorker
+  alias FerricStore.Workflow.Worker, as: WorkflowWorker
+
+  @moduletag :integration
+  @url System.get_env("FERRICSTORE_TEST_URL", "ferric://127.0.0.1:6388")
+
+  setup do
+    {:ok, client} = FerricStore.start_link(url: @url)
+    on_exit(fn -> FerricStore.close(client) end)
+
+    {:ok,
+     client: client, type: "ex-worker-" <> Integer.to_string(System.unique_integer([:positive]))}
+  end
+
+  test "a pull worker hands every batch's payload to its handler", %{client: client, type: type} do
+    queue = Queue.new(client, type)
+
+    for i <- 1..4 do
+      assert "OK" == Queue.enqueue(queue, "#{type}-#{i}", payload: "payload-#{i}")
+    end
+
+    test_pid = self()
+
+    start_supervised!(
+      {QueueWorker,
+       queue: queue,
+       mode: :pull,
+       batch_size: 1,
+       poll_interval: 10,
+       handler: fn job -> send(test_pid, {:handled, job["id"], job["payload"]}) end}
+    )
+
+    handled = for _ <- 1..4, do: assert_receive({:handled, _id, _payload}, 5_000)
+    assert Enum.sort(handled) == for(i <- 1..4, do: {:handled, "#{type}-#{i}", "payload-#{i}"})
+  end
+
+  for mode <- [:pull, :auto] do
+    test "a #{mode} worker with compact claims handles every job once", %{
+      client: client,
+      type: type
+    } do
+      queue = Queue.new(client, type)
+      ids = for i <- 1..6, do: "#{type}-#{i}"
+      Enum.each(ids, &assert("OK" == Queue.enqueue(queue, &1)))
+      test_pid = self()
+
+      start_supervised!(
+        {QueueWorker,
+         queue: queue,
+         target: @url,
+         mode: unquote(mode),
+         batch_size: 2,
+         poll_interval: 10,
+         claim_opts: [payload: false, include_record: false],
+         handler: fn job -> send(test_pid, {:handled, job["id"]}) end}
+      )
+
+      handled = for _ <- ids, do: assert_receive({:handled, _id}, 5_000)
+      assert Enum.sort(handled) == Enum.map(ids, &{:handled, &1})
+      refute_receive {:handled, _id}, 300
+    end
+  end
+
+  test "a workflow worker serves every state while the first one stays busy", %{
+    client: client,
+    type: type
+  } do
+    workflow = Workflow.new(client, type, initial_state: "a")
+
+    for i <- 1..20 do
+      assert "OK" == Workflow.start(workflow, "#{type}-a-#{i}")
+    end
+
+    assert "OK" == Workflow.start(workflow, "#{type}-b", state: "b")
+    test_pid = self()
+
+    start_supervised!(
+      {WorkflowWorker,
+       workflow: workflow,
+       batch_size: 1,
+       poll_interval: 10,
+       handlers: %{
+         "a" => fn job ->
+           send(test_pid, {:handled, "a", job["id"]})
+           :complete
+         end,
+         "b" => fn job ->
+           send(test_pid, {:handled, "b", job["id"]})
+           :complete
+         end
+       }}
+    )
+
+    handled = for _ <- 1..21, do: assert_receive({:handled, _state, _id}, 5_000)
+    b_position = Enum.find_index(handled, &match?({:handled, "b", _id}, &1))
+    assert b_position < 3, "state b waited behind #{b_position} jobs of state a"
+  end
+
+  test "a workflow worker applies transition outcomes", %{client: client, type: type} do
+    workflow = Workflow.new(client, type, initial_state: "a")
+    assert "OK" == Workflow.start(workflow, "#{type}-moving")
+    test_pid = self()
+
+    start_supervised!(
+      {WorkflowWorker,
+       workflow: workflow,
+       poll_interval: 10,
+       handlers: %{
+         "a" => fn _job -> {:transition, "b"} end,
+         "b" => fn job ->
+           send(test_pid, {:reached_b, job["id"]})
+           :complete
+         end
+       }}
+    )
+
+    moving = "#{type}-moving"
+    assert_receive {:reached_b, ^moving}, 5_000
+  end
+end

@@ -49,3 +49,18 @@ defmodule FerricStore.Codec.Term do
     end
   end
 end
+
+defmodule FerricStore.Codec.JSON do
+  @moduledoc """
+  Cross-language JSON codec backed by `Jason`, matching `JsonCodec` in the
+  Python and TypeScript SDKs.
+  """
+
+  @behaviour FerricStore.Codec
+
+  @impl true
+  def encode(value), do: Jason.encode!(value)
+
+  @impl true
+  def decode(value) when is_binary(value), do: Jason.decode!(value)
+end

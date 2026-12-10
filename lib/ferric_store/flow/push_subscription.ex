@@ -58,6 +58,9 @@ defmodule FerricStore.Flow.PushSubscription do
     :exit, _reason -> :ok
   end
 
+  @spec stream(pid(), keyword()) :: Enumerable.t()
+  defdelegate stream(subscription, opts \\ []), to: PushOptions
+
   @impl true
   def init({target, type, opts}) do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
@@ -106,7 +109,10 @@ defmodule FerricStore.Flow.PushSubscription do
 
       {:empty, _queue} ->
         token = make_ref()
-        timer = start_wait_timer(token, timeout)
+
+        timer =
+          if timeout != :infinity, do: Process.send_after(self(), {:recv_timeout, token}, timeout)
+
         {:noreply, %{state | waiters: state.waiters ++ [{token, from, timer}]}}
     end
   end
@@ -148,7 +154,7 @@ defmodule FerricStore.Flow.PushSubscription do
   end
 
   def handle_info({:recv_timeout, token}, state) do
-    case Enum.split_with(state.waiters, fn {item_token, _from, _timer} -> item_token == token end) do
+    case Enum.split_with(state.waiters, &(elem(&1, 0) == token)) do
       {[{^token, from, _timer}], waiters} ->
         GenServer.reply(from, {:error, :timeout})
         {:noreply, %{state | waiters: waiters}}
@@ -164,10 +170,7 @@ defmodule FerricStore.Flow.PushSubscription do
   def handle_info(_message, state), do: {:noreply, state}
 
   @impl true
-  def terminate(_reason, state) do
-    _ = shutdown_connection(state, 1_000)
-    :ok
-  end
+  def terminate(_reason, state), do: PushConnection.teardown(state, 1_000)
 
   defp deliver_batch(%{waiters: [{_token, from, timer} | rest]} = state, jobs) do
     if timer, do: Process.cancel_timer(timer)
@@ -178,7 +181,7 @@ defmodule FerricStore.Flow.PushSubscription do
   defp deliver_batch(state, jobs), do: %{state | queue: :queue.in(jobs, state.queue)}
 
   defp fail_subscription(state, error) do
-    Enum.each(state.waiters, fn {_token, from, timer} ->
+    Enum.each(state.waiters, fn {_t, from, timer} ->
       if timer, do: Process.cancel_timer(timer)
       GenServer.reply(from, {:error, error})
     end)
@@ -192,9 +195,4 @@ defmodule FerricStore.Flow.PushSubscription do
     PushConnection.teardown(state, timeout)
     fail_subscription(%{state | conn: nil, conn_ref: nil}, :closed)
   end
-
-  defp start_wait_timer(_token, :infinity), do: nil
-
-  defp start_wait_timer(token, timeout),
-    do: Process.send_after(self(), {:recv_timeout, token}, timeout)
 end

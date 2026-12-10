@@ -41,6 +41,16 @@ defmodule FerricStore.Queue do
     )
   end
 
+  @doc "Enqueues a batch of items in one `FLOW.CREATE_MANY` request (AUTO-partitioned when no `:partition_key` is set)."
+  def enqueue_many(%__MODULE__{} = queue, items, opts \\ []) do
+    with_flow_options(
+      :create_many,
+      [type: queue.type, state: queue.state, codec: queue.codec],
+      opts,
+      &Flow.create_many(queue.client, items, &1)
+    )
+  end
+
   def claim(%__MODULE__{} = queue, opts \\ []) do
     with_flow_options(
       :claim_due,
@@ -69,6 +79,34 @@ defmodule FerricStore.Queue do
       opts,
       &Flow.complete(queue.client, Types.get(job, :id), &1)
     )
+  end
+
+  @doc "Completes a batch of claimed jobs in one `FLOW.COMPLETE_MANY` request."
+  def complete_many(%__MODULE__{} = queue, jobs, opts \\ []) do
+    with_flow_options(
+      :complete_many,
+      [codec: queue.codec],
+      opts,
+      &Flow.complete_many(queue.client, jobs, &1)
+    )
+  end
+
+  @doc "Completes `jobs` and claims the next due batch in one `FLOW.COMPLETE_AND_CLAIM` round-trip."
+  def complete_and_claim(%__MODULE__{} = queue, jobs, opts \\ []) do
+    merged =
+      [state: queue.state, worker: queue.worker, lease_ms: queue.lease_ms, codec: queue.codec]
+      |> Keyword.merge(opts)
+
+    Flow.complete_and_claim(queue.client, jobs, queue.type, merged)
+  end
+
+  @doc "Opens a credit-based push subscription for this queue over a dedicated native connection."
+  def open_push_subscription(%__MODULE__{} = queue, target, opts \\ []) do
+    merged =
+      [state: queue.state, worker: queue.worker, lease_ms: queue.lease_ms, codec: queue.codec]
+      |> Keyword.merge(opts)
+
+    Flow.open_push_subscription(target, queue.type, merged)
   end
 
   def fail(%__MODULE__{} = queue, job, opts \\ []) do

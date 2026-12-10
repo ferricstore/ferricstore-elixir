@@ -67,13 +67,7 @@ defmodule FerricStore.Workflow do
     )
   end
 
-  @doc """
-  Installs this workflow's Flow policy.
-
-  Workflow declarations replace the stored policy by default. Pass
-  `replace: false` to request an explicit deep patch, and use
-  `expected_generation` for compare-and-swap installation.
-  """
+  @doc "Installs this workflow's Flow policy (replaces by default; pass `replace: false` to deep-patch or `expected_generation` for CAS)."
   @spec install_policy(t(), keyword()) :: FerricStore.Flow.PolicySnapshot.t() | {:error, term()}
   def install_policy(%__MODULE__{} = workflow, opts \\ []) do
     with_flow_options(
@@ -93,11 +87,7 @@ defmodule FerricStore.Workflow do
     )
   end
 
-  @doc """
-  Atomically advances `job` and returns the refreshed claim.
-
-  See `FerricStore.Flow.advance/3`; the workflow lease is applied automatically.
-  """
+  @doc "Atomically advances `job` and returns the refreshed claim (workflow lease applied)."
   @spec advance(t(), map(), keyword()) ::
           map()
           | {:error,
@@ -111,12 +101,7 @@ defmodule FerricStore.Workflow do
     )
   end
 
-  @doc """
-  Runs a named durable closure and returns `{refreshed_job, stored_result}`.
-
-  See `FerricStore.Flow.step/3`; the workflow codec and lease are applied
-  automatically.
-  """
+  @doc "Runs a named durable closure and returns `{refreshed_job, stored_result}`."
   @spec step(t(), map(), keyword()) ::
           {map(), term()}
           | {:error,
@@ -130,24 +115,19 @@ defmodule FerricStore.Workflow do
     )
   end
 
-  @doc """
-  Creates `children` and parks the claimed `job` in `:wait_state` until they
-  finish, in one fenced command.
-
-  See `FerricStore.Flow.Children.wait_for_children/4`; the workflow codec is
-  applied automatically.
-  """
+  @doc "Creates `children` and parks the claimed `job` in `:wait_state` in one fenced command."
   @spec wait_for_children(t(), map(), [map() | keyword()], keyword()) ::
           term() | {:error, FerricStore.Error.t()}
   def wait_for_children(%__MODULE__{} = workflow, job, children, opts) do
-    opts = Keyword.put_new(opts, :codec, workflow.codec)
-    Children.wait_for_children(workflow.client, job, children, opts)
+    Children.wait_for_children(
+      workflow.client,
+      job,
+      children,
+      Keyword.put_new(opts, :codec, workflow.codec)
+    )
   end
 
-  @doc """
-  Reads a child group of `parent`, a claimed job or a Flow id, with the workflow
-  codec. See `FerricStore.Flow.Children.child_results/3`.
-  """
+  @doc "Reads a child group of `parent` (claimed job or Flow id) with the workflow codec."
   @spec child_results(t(), map() | binary(), keyword()) ::
           FerricStore.Flow.ChildGroupResults.t() | nil | {:error, FerricStore.Error.t()}
   def child_results(%__MODULE__{} = workflow, parent, opts \\ []) do
@@ -155,12 +135,31 @@ defmodule FerricStore.Workflow do
 
     case parent do
       %{} = job ->
-        opts = Keyword.put_new(opts, :partition_key, job["partition_key"])
-        Children.child_results(workflow.client, job["id"], opts)
+        Children.child_results(
+          workflow.client,
+          job["id"],
+          Keyword.put_new(opts, :partition_key, job["partition_key"])
+        )
 
       id ->
         Children.child_results(workflow.client, id, opts)
     end
+  end
+
+  def complete_and_claim(%__MODULE__{} = workflow, jobs, state, opts \\ []) do
+    merged =
+      [state: state, worker: workflow.worker, lease_ms: workflow.lease_ms, codec: workflow.codec]
+      |> Keyword.merge(opts)
+
+    Flow.complete_and_claim(workflow.client, jobs, workflow.type, merged)
+  end
+
+  def open_push_subscription(%__MODULE__{} = workflow, target, state, opts \\ []) do
+    merged =
+      [state: state, worker: workflow.worker, lease_ms: workflow.lease_ms, codec: workflow.codec]
+      |> Keyword.merge(opts)
+
+    Flow.open_push_subscription(target, workflow.type, merged)
   end
 
   def complete(%__MODULE__{} = workflow, id, opts) do
