@@ -3,7 +3,7 @@ defmodule FerricStore.Flow.PushOptions do
 
   alias FerricStore.Codec.Raw
   alias FerricStore.{DeadlineBudget, Result}
-  alias FerricStore.Flow.{ClaimResponseDecoder, Payload}
+  alias FerricStore.Flow.{ClaimResponseDecoder, Payload, PushSubscription}
 
   @default_timeout 5_000
   @status_atoms %{
@@ -75,4 +75,39 @@ defmodule FerricStore.Flow.PushOptions do
   def call_timeout(:infinity), do: :infinity
   def call_timeout(timeout) when is_integer(timeout) and timeout >= 0, do: timeout + 5_000
   def call_timeout(_other), do: @default_timeout + 5_000
+
+  @spec stream(pid(), keyword()) :: Enumerable.t()
+  def stream(subscription, opts \\ []) when is_pid(subscription) and is_list(opts) do
+    timeout = Keyword.get(opts, :timeout, :infinity)
+    auto_credits? = Keyword.get(opts, :auto_credits, false)
+
+    Stream.resource(
+      fn -> subscription end,
+      fn sub -> next_stream_batch(sub, timeout, auto_credits?) end,
+      fn _sub -> :ok end
+    )
+  end
+
+  defp next_stream_batch(sub, timeout, auto_credits?) do
+    case PushSubscription.recv(sub, timeout) do
+      {:ok, jobs} ->
+        if auto_credits? and jobs != [] do
+          _ = PushSubscription.grant_credits(sub, length(jobs), no_reply: true)
+        end
+
+        {[jobs], sub}
+
+      {:error, :closed} ->
+        {:halt, sub}
+
+      {:error, :timeout} ->
+        {:halt, sub}
+
+      {:error, %FerricStore.Error{} = error} ->
+        raise error
+
+      {:error, reason} ->
+        raise FerricStore.Error, message: inspect(reason), raw: reason
+    end
+  end
 end
