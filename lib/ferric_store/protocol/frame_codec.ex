@@ -10,6 +10,7 @@ defmodule FerricStore.Protocol.FrameCodec do
   @header_size 24
   @flag_custom_payload 0x02
   @flag_compressed 0x08
+  @flag_no_reply 0x10
   @flag_more_chunks 0x20
   @default_max_decompressed_bytes 64 * 1024 * 1024
 
@@ -28,6 +29,7 @@ defmodule FerricStore.Protocol.FrameCodec do
   def status_ok, do: 0
   def flag_custom_payload, do: @flag_custom_payload
   def flag_compressed, do: @flag_compressed
+  def flag_no_reply, do: @flag_no_reply
   def flag_more_chunks, do: @flag_more_chunks
 
   def encode_request(opcode, request_id, payload, opts) do

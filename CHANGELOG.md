@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `Flow.complete_and_claim/4` completes claimed jobs and claims the next batch
+  in one round trip and returns `%{completed: ..., claimed: [...]}`. It needs
+  a server that advertises `flow_complete_and_claim_v1` (ferricstore2 releases
+  after 0.2.1); other servers return an error. Native opcode 0x025C.
+- Push delivery (servers that advertise `flow_push_batch_v1`):
+  `Flow.open_push_subscription/3` starts a `Flow.PushSubscription` on its own
+  connection. The server claims for you and pushes at most as many Flows as
+  you granted credits; read batches with `PushSubscription.recv/2`, add
+  credits with `grant_credits/3` (no reply by default) and stop with
+  `close/2`. Native opcodes 0x025D-0x0260.
+
 ## 0.16.0 - 2026-12-05
 
 - Flow forks (server 0.12.25+). `FerricStore.Flow.Fork.fork/3` copies a Flow

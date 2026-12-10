@@ -76,10 +76,16 @@ defmodule FerricStore.SDK.Native.Connection do
   def request(pid, opcode, payload, lane_id, timeout \\ @default_timeout),
     do: ConnectionClient.request(pid, opcode, payload, lane_id, timeout)
 
+  def send_no_reply(pid, opcode, payload, lane_id \\ 1),
+    do: ConnectionClient.send_no_reply(pid, opcode, payload, lane_id)
+
   def complete_bootstrap(pid, startup, timeout \\ @default_timeout),
     do: ConnectionClient.complete_bootstrap(pid, startup, timeout)
 
   def capacity(pid, timeout \\ @default_timeout), do: ConnectionClient.capacity(pid, timeout)
+
+  def compact_response_codecs(pid, timeout \\ @default_timeout),
+    do: ConnectionClient.compact_response_codecs(pid, timeout)
 
   def async_request(pid, reply_to, tag, opcode, payload, lane_id, timeout \\ @default_timeout),
     do: ConnectionAsyncClient.request(pid, reply_to, tag, opcode, payload, lane_id, timeout)
