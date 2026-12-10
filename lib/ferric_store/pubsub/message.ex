@@ -45,6 +45,11 @@ defmodule FerricStore.PubSub.Message do
      }}
   end
 
+  # The server sends each message as a PUBSUB_MESSAGE event that holds the
+  # message in its payload.
+  def decode(%{"event" => "PUBSUB_MESSAGE", "payload" => %{} = message}, codec),
+    do: decode(message, codec)
+
   def decode(%{} = event, codec) do
     kind = Types.get(event, :kind) || Types.get(event, :event) || Types.get(event, :type)
     channel = Types.get(event, :channel)

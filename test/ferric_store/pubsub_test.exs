@@ -29,6 +29,40 @@ defmodule FerricStore.PubSubTest do
     assert :ignore = Message.decode(%{"event" => "TOPOLOGY_CHANGED"})
   end
 
+  # Frames as FerricStore 0.12.19 sends them: a PUBSUB_MESSAGE event whose
+  # payload holds the message.
+  test "decodes the server's PUBSUB_MESSAGE event frames" do
+    assert {:ok, %Message{kind: :message, channel: "ch1", pattern: nil, payload: "hello"}} =
+             Message.decode(%{
+               "at_ms" => 1_796_939_995_653,
+               "event" => "PUBSUB_MESSAGE",
+               "payload" => %{"channel" => "ch1", "kind" => "message", "message" => "hello"}
+             })
+
+    assert {:ok, %Message{kind: :smessage, channel: "sch1", payload: "shard-hi"}} =
+             Message.decode(%{
+               "at_ms" => 1_796_939_995_659,
+               "event" => "PUBSUB_MESSAGE",
+               "payload" => %{"channel" => "sch1", "kind" => "smessage", "message" => "shard-hi"}
+             })
+
+    assert {:ok,
+            %Message{kind: :pmessage, pattern: "pat*", channel: "pattern-x", payload: %{"n" => 1}}} =
+             Message.decode(
+               %{
+                 "at_ms" => 1_796_940_003_776,
+                 "event" => "PUBSUB_MESSAGE",
+                 "payload" => %{
+                   "channel" => "pattern-x",
+                   "kind" => "pmessage",
+                   "message" => ~s({"n":1}),
+                   "pattern" => "pat*"
+                 }
+               },
+               JSON
+             )
+  end
+
   test "session receives smessage and sends SUNSUBSCRIBE only when ssubscribe was used" do
     {:ok, server} =
       NativeServer.start_link(
