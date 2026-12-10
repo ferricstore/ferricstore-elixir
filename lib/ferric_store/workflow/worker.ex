@@ -61,7 +61,8 @@ defmodule FerricStore.Workflow.Worker do
 
   @impl true
   def handle_info(:poll, state) do
-    worked? = Enum.any?(state.states, &poll_state(state, &1))
+    # Every state is claimed each cycle, so a busy state cannot starve the rest.
+    worked? = state.states |> Enum.map(&poll_state(state, &1)) |> Enum.any?()
     delay = if worked?, do: 0, else: state.poll_interval
     Process.send_after(self(), :poll, delay)
     {:noreply, state}

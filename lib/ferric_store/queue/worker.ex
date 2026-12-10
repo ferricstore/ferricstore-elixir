@@ -1,15 +1,25 @@
 defmodule FerricStore.Queue.Worker do
   @moduledoc """
-  Supervised OTP queue worker supporting both credit-based push delivery
-  (`FerricStore.Flow.PushSubscription`) and pull mode (`FLOW.COMPLETE_AND_CLAIM`
-  / `FLOW.CLAIM_DUE`), with automatic zero-RTT credit replenishment.
+  Supervised OTP queue worker with pull and credit-based push delivery.
+
+  Pull mode claims with `FerricStore.Queue.claim/2` and completes the jobs the
+  handler finished before its next claim. With compact claims
+  (`claim_opts: [payload: false, include_record: false]`) it completes and
+  claims in one `FLOW.COMPLETE_AND_CLAIM` round trip. Completions that fail as
+  a whole are retried on the next poll.
+
+  Push mode (`FerricStore.Flow.PushSubscription`) delivers compact jobs only,
+  so it needs compact claims. `mode: :auto` uses push when `:target` is set,
+  claims are compact and the server supports push, and pull otherwise. When
+  the server ends the subscription the worker stops with
+  `{:push_closed, reason}`, so its supervisor can restart it.
   """
 
   use GenServer
 
   alias FerricStore.{FailureFormatter, Queue}
   alias FerricStore.Flow.PushSubscription
-  alias FerricStore.Queue.BatchRunner
+  alias FerricStore.Queue.{BatchRunner, WorkerPull}
 
   @default_batch_size 16
   @default_poll_interval 50
@@ -62,10 +72,15 @@ defmodule FerricStore.Queue.Worker do
 
   @impl true
   def handle_info(:poll, %{mode: :pull} = state) do
-    next_state = run_pull_cycle(state)
-    delay = if next_state.pending_complete == [], do: state.poll_interval, else: 0
+    {pending, delay} =
+      case WorkerPull.run(state) do
+        {:claimed, jobs} -> {execute_and_collect_ok(state, jobs), 0}
+        :idle -> {[], state.poll_interval}
+        {:retry, pending} -> {pending, state.poll_interval}
+      end
+
     Process.send_after(self(), :poll, delay)
-    {:noreply, next_state}
+    {:noreply, %{state | pending_complete: pending}}
   end
 
   def handle_info({:push_batch, jobs}, %{subscription: sub} = state) when is_pid(sub) do
@@ -75,8 +90,8 @@ defmodule FerricStore.Queue.Worker do
     {:noreply, spawn_push_receiver(state)}
   end
 
-  def handle_info({:push_closed, _reason}, state),
-    do: {:noreply, %{state | subscription: nil, receiver_task: nil}}
+  def handle_info({:push_closed, reason}, state),
+    do: {:stop, {:push_closed, reason}, %{state | subscription: nil, receiver_task: nil}}
 
   def handle_info(_message, state), do: {:noreply, state}
 
@@ -98,6 +113,14 @@ defmodule FerricStore.Queue.Worker do
   defp start_loop(%{target: nil, mode: :push}, _credits), do: {:error, {:missing_option, :target}}
 
   defp start_loop(state, initial_credits) do
+    cond do
+      WorkerPull.compact_claims?(state.claim_opts) -> start_push(state, initial_credits)
+      state.mode == :auto -> start_pull(%{state | mode: :pull})
+      true -> {:error, {:invalid_option, :claim_opts, :push_needs_compact_claims}}
+    end
+  end
+
+  defp start_push(state, initial_credits) do
     sub_opts =
       state.claim_opts
       |> Keyword.put_new(:initial_credits, initial_credits)
@@ -136,27 +159,6 @@ defmodule FerricStore.Queue.Worker do
 
     %{state | receiver_task: task}
   end
-
-  defp run_pull_cycle(state) do
-    claim_opts = Keyword.put_new(state.claim_opts, :limit, state.batch_size)
-
-    claimed =
-      case state.pending_complete do
-        [] -> Queue.claim(state.queue, claim_opts)
-        done -> extract_claimed(Queue.complete_and_claim(state.queue, done, claim_opts))
-      end
-
-    case claimed do
-      jobs when is_list(jobs) and jobs != [] ->
-        %{state | pending_complete: execute_and_collect_ok(state, jobs)}
-
-      _empty_or_error ->
-        %{state | pending_complete: []}
-    end
-  end
-
-  defp extract_claimed(%{claimed: jobs}) when is_list(jobs), do: jobs
-  defp extract_claimed(_other), do: []
 
   defp execute_and_collect_ok(state, jobs) do
     jobs
