@@ -37,24 +37,13 @@ defmodule FerricStore.Protocol.FlowCompleteClaimPipeline do
     end
   end
 
+  # Only the connection's own pre-send refusal means the fused request did
+  # not run. A server error may come after the server ran part of it, so it
+  # is returned as it is and never resent as two commands.
   @spec unsupported_error?(term()) :: boolean()
-  def unsupported_error?(:unadvertised_compact_response), do: true
+  def unsupported_error?(:flow_complete_and_claim_unsupported), do: true
   def unsupported_error?({:error, reason}), do: unsupported_error?(reason)
-
-  def unsupported_error?({status, msg}) when is_atom(status) and is_binary(msg),
-    do: unsupported_msg?(msg)
-
-  def unsupported_error?(msg) when is_binary(msg), do: unsupported_msg?(msg)
   def unsupported_error?(_other), do: false
-
-  defp unsupported_msg?(msg) do
-    down = String.downcase(msg)
-
-    String.contains?(down, "unknown opcode") or
-      String.contains?(down, "unsupported") or
-      String.contains?(down, "not supported") or
-      String.contains?(down, "custom payload")
-  end
 
   defp pair_item({:ok, value}), do: ["ok", value]
   defp pair_item({:error, {4, message}}), do: ["busy", message]

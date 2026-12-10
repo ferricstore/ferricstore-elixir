@@ -4,7 +4,7 @@ defmodule FerricStore.SDK.Native.ConnectionEncodingWorker do
   alias FerricStore.{FailureFormatter, Protocol}
   alias FerricStore.Protocol.ResponsePlan
   alias FerricStore.SDK.Native.{ConnectionEncodingTask, ConnectionTimers, PipelinePreparer}
-  alias FerricStore.Transport.{RequestEncoder, SessionPolicy, Socket}
+  alias FerricStore.Transport.{ReplyCodecGuard, RequestEncoder, SessionPolicy, Socket}
 
   @spec start(pid()) :: pid()
   def start(owner) when is_pid(owner), do: spawn_link(fn -> init(owner) end)
@@ -62,7 +62,8 @@ defmodule FerricStore.SDK.Native.ConnectionEncodingWorker do
   end
 
   defp encode(job) do
-    with {:ok, remaining} <- remaining(job),
+    with :ok <- ReplyCodecGuard.check(job),
+         {:ok, remaining} <- remaining(job),
          {:ok, payload} <- PipelinePreparer.prepare(job.opcode, job.payload, job.pipeline_policy),
          response_context = %{
            response_plan: ResponsePlan.build(job.opcode, payload),
