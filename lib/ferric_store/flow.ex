@@ -3,11 +3,13 @@ defmodule FerricStore.Flow do
 
   alias FerricStore.Flow.{
     BatchCommands,
+    CompleteAndClaim,
     DurableStep,
     LifecycleCommands,
     Payload,
     PolicyCommand,
     PolicyCommands,
+    PushSubscription,
     QueryCommands,
     ValueCommands
   }
@@ -30,6 +32,13 @@ defmodule FerricStore.Flow do
   def step(client, job, opts), do: DurableStep.step(client, job, opts)
   def create_many(client, items, opts), do: BatchCommands.create_many(client, items, opts)
   def complete_many(client, jobs, opts \\ []), do: BatchCommands.complete_many(client, jobs, opts)
+
+  def complete_and_claim(client, jobs, type, opts),
+    do: CompleteAndClaim.run(client, jobs, type, opts)
+
+  def open_push_subscription(target, type, opts \\ []),
+    do: PushSubscription.start_link(target, type, opts)
+
   def get(client, id, opts \\ []), do: QueryCommands.get(client, id, opts)
   def list(client, opts \\ []), do: QueryCommands.list(client, opts)
   def history(client, id, opts \\ []), do: QueryCommands.history(client, id, opts)
@@ -40,9 +49,7 @@ defmodule FerricStore.Flow do
   def by_parent(client, id, opts \\ []), do: QueryCommands.by_parent(client, id, opts)
   def by_root(client, id, opts \\ []), do: QueryCommands.by_root(client, id, opts)
 
-  def by_correlation(client, id, opts \\ []),
-    do: QueryCommands.by_correlation(client, id, opts)
-
+  def by_correlation(client, id, opts \\ []), do: QueryCommands.by_correlation(client, id, opts)
   def stuck(client, type, opts \\ []), do: QueryCommands.stuck(client, type, opts)
 
   def query(client, query, params \\ %{}, opts \\ []),
@@ -57,13 +64,7 @@ defmodule FerricStore.Flow do
   def query_indexes(client, index_id \\ nil, opts \\ []),
     do: QueryCommands.query_indexes(client, index_id, opts)
 
-  @doc """
-  Deep-patches a Flow type policy and returns its typed snapshot.
-
-  Pass `replace: true` for full replacement. Pass `expected_generation` from a
-  prior `FerricStore.Flow.PolicySnapshot` for compare-and-swap. CAS mutations
-  are never retried automatically.
-  """
+  @doc "Deep-patches a Flow type policy and returns its typed snapshot. Pass `replace: true` or `expected_generation` for CAS."
   @spec policy_set(pid(), binary(), keyword()) ::
           FerricStore.Flow.PolicySnapshot.t()
           | {:error, FerricStore.Error.t() | FerricStore.Flow.StalePolicyGenerationError.t()}
@@ -88,7 +89,6 @@ defmodule FerricStore.Flow do
   def cancel_payload(id, opts), do: Payload.cancel_payload(id, opts)
   def signal_payload(id, opts), do: Payload.signal_payload(id, opts)
   def complete_many_payload(jobs, opts \\ []), do: Payload.complete_many_payload(jobs, opts)
-
   def policy_set_payload(type, opts), do: unwrap_policy(PolicyCommand.set_payload(type, opts))
 
   def policy_get_payload(type, opts \\ []),

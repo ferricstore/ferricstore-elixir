@@ -53,6 +53,10 @@ defmodule FerricStore.SDK.Native.ConnectionClient do
   @spec drain(pid()) :: :ok
   def drain(pid) when is_pid(pid), do: GenServer.cast(pid, :drain)
 
+  @spec send_no_reply(pid(), non_neg_integer(), term(), non_neg_integer()) :: :ok
+  def send_no_reply(pid, opcode, payload, lane_id \\ 1) when is_pid(pid),
+    do: GenServer.cast(pid, {:send_no_reply, opcode, payload, lane_id})
+
   @spec abort(pid(), term()) :: :ok
   def abort(pid, reason) when is_pid(pid), do: GenServer.cast(pid, {:abort, reason})
 end

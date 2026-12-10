@@ -1,17 +1,20 @@
 defmodule FerricStore.Transport.ServerFramePolicy do
   @moduledoc false
 
-  alias FerricStore.Protocol.CommandSpec
+  alias FerricStore.Protocol.{CommandSpec, FlowPushCodec}
 
   @event_opcode CommandSpec.fetch!(:event).opcode
   @goaway_opcode CommandSpec.fetch!(:goaway).opcode
+  @push_batch_opcode FlowPushCodec.batch_opcode()
 
   @type kind :: :connection_error | :management
 
   @spec classify(non_neg_integer(), non_neg_integer()) ::
           {:ok, kind()} | {:error, {:invalid_server_frame, map()}}
   def classify(0, 0), do: {:ok, :connection_error}
-  def classify(0, opcode) when opcode in [@event_opcode, @goaway_opcode], do: {:ok, :management}
+
+  def classify(0, opcode) when opcode in [@event_opcode, @goaway_opcode, @push_batch_opcode],
+    do: {:ok, :management}
 
   def classify(lane_id, opcode) do
     {:error, {:invalid_server_frame, %{lane_id: lane_id, opcode: opcode}}}

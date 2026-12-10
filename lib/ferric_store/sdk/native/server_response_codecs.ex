@@ -5,6 +5,8 @@ defmodule FerricStore.SDK.Native.ServerResponseCodecs do
 
   @supported MapSet.new(~w(
     flow_claim_jobs_v1
+    flow_complete_and_claim_v1
+    flow_push_batch_v1
     flow_record_list_v1
     flow_record_v1
     flow_query_result_v1

@@ -1,6 +1,8 @@
 defmodule FerricStore.SDK.Native.ConnectionCastRuntime do
   @moduledoc false
 
+  alias FerricStore.Protocol
+
   alias FerricStore.SDK.Native.{
     ConnectionCancellation,
     ConnectionDrain,
@@ -9,6 +11,8 @@ defmodule FerricStore.SDK.Native.ConnectionCastRuntime do
     ConnectionRequest,
     ConnectionTermination
   }
+
+  alias FerricStore.Transport.{SessionPolicy, Socket}
 
   @spec handle(term(), map()) :: {:noreply, map()} | {:stop, term(), map()}
   def handle(
@@ -38,6 +42,32 @@ defmodule FerricStore.SDK.Native.ConnectionCastRuntime do
   end
 
   def handle(:drain, state), do: {:noreply, ConnectionDrain.begin(state)}
+
+  def handle({:send_no_reply, _opcode, _payload, _lane_id}, %{drain: %{active: true}} = state),
+    do: {:noreply, state}
+
+  def handle({:send_no_reply, opcode, payload, lane_id}, state) do
+    request_id = SessionPolicy.available_request_id(state.next_request_id, state.pending)
+    next_state = %{state | next_request_id: SessionPolicy.next_request_id(request_id)}
+
+    frame =
+      Protocol.encode_request_iodata(opcode, request_id, Protocol.payload_or_empty(payload),
+        lane_id: lane_id,
+        flags: Protocol.flag_no_reply(),
+        max_body_bytes: state.max_request_bytes
+      )
+
+    case Socket.send(state.transport, state.socket, frame) do
+      :ok ->
+        {:noreply, next_state}
+
+      {:error, reason} ->
+        failure = {:send_failed, reason}
+
+        {:stop, failure, ConnectionRequest.fail_pending(next_state, failure)}
+        |> ConnectionTermination.handle()
+    end
+  end
 
   def handle({:abort, reason}, state) do
     {:stop, :normal, ConnectionRequest.fail_pending(state, reason)}

@@ -28,6 +28,7 @@ defmodule FerricStore.Protocol do
   def status_ok, do: FrameCodec.status_ok()
   def flag_custom_payload, do: FrameCodec.flag_custom_payload()
   def flag_compressed, do: FrameCodec.flag_compressed()
+  def flag_no_reply, do: FrameCodec.flag_no_reply()
   def flag_more_chunks, do: FrameCodec.flag_more_chunks()
 
   def opcode(name) when is_atom(name), do: Opcodes.fetch!(name)
