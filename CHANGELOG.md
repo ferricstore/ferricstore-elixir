@@ -2,46 +2,66 @@
 
 ## Unreleased
 
-- Embedded `ferricstore2` node support: `FerricStore.EmbeddedNode` manages a
-  local `ferricstore2` subprocess (ephemeral loopback port, stdin-EOF
-  shutdown, `--client-clock false`, 64 MiB default `--max-node-inbound-bytes`
-  overrideable via `max_in_flight_bytes:`, and `node_args:`), and
-  `FerricStore.embedded/1` / `FerricStore.Embedded.url/1` return a connected
-  client whose `FerricStore.close/2` also stops the embedded node cleanly.
-- Redis 0.12.16–0.12.17 command routing catalog (`FerricStore.CommandRouting`),
-  automatically routing single-slot commands (sorted-set algebra/lex/pop,
-  blocking pops, stream consumer group commands, `TOUCH`, `LMPOP`, `LCS`,
-  `SORT`/`SORT_RO`, `BITFIELD`/`BITFIELD_RO`, hash field expiration, and
-  Bloom/Cuckoo inserts) and classifying session-only, pipeline-forbidden, and
-  indefinitely blocking commands.
-- Sharded Pub/Sub (`FerricStore.PubSub`, `FerricStore.PubSub.Session`,
-  `FerricStore.PubSub.Message`): `SPUBLISH`, `SSUBSCRIBE`, `SUNSUBSCRIBE`,
-  `:smessage` frames, `PUBSUB SHARDCHANNELS` / `PUBSUB SHARDNUMSUB`, and clean
-  session close sending `SUNSUBSCRIBE` only when `ssubscribe/2` was used.
-- Fan-out child metadata parity in `FerricStore.Flow.Children.wait_for_children/4`
-  and `FerricStore.Workflow.wait_for_children/4`: per-child `:state`,
-  `:priority`, `:run_at_ms`, `:attributes`, `:values`, and `:value_refs`, plus
-  shared `:attributes`, `:values`, `:value_refs`, and `:retention_ttl_ms`.
-- Built-in JSON codec (`FerricStore.Codec.JSON`) backed by `Jason`.
-- `Flow.complete_and_claim/4` (native opcode `0x025C`) completes claimed jobs
-  and claims the next batch in one round trip and returns
-  `%{completed: ..., claimed: [...]}`. On servers that do not advertise
-  `flow_complete_and_claim_v1`, it automatically falls back to
-  `Flow.complete_many/3` + `Flow.claim_due/3` (disable with `fallback: false`).
-- Two-command pipelines `[FLOW.COMPLETE_MANY, FLOW.CLAIM_DUE]` automatically
-  fuse into opcode `0x025C` and fall back to `PIPELINE` on older servers.
-- Push delivery (servers that advertise `flow_push_batch_v1`, native opcodes
-  `0x025D`-`0x0260`): `Flow.open_push_subscription/3` starts a
-  `Flow.PushSubscription` on its own connection with `recv/2`,
-  `grant_credits/3` (no-reply by default), `stream/2` (lazy `Enumerable` with
-  optional `auto_credits: true`, halting cleanly on local close and raising
-  `FerricStore.Error` on server termination/disconnect), and `close/2`.
-- High-level batch, push, and worker ergonomics: `Queue.enqueue_many/3`,
-  `Queue.complete_many/3`, `Queue.complete_and_claim/3`,
-  `Queue.open_push_subscription/3`, `Workflow.complete_and_claim/4`,
-  `Workflow.open_push_subscription/4`, `FerricStore.Queue.Worker` (`:push`,
-  `:pull`, and `:auto` modes with zero-RTT credit replenishment), and
-  `FerricStore.Workflow.Worker` (per-state OTP workflow worker).
+- `Flow.complete_and_claim/4` now works on servers that do not advertise
+  `flow_complete_and_claim_v1`: it runs `Flow.complete_many/3` then
+  `Flow.claim_due/3` instead of returning an error (`fallback: false` keeps
+  the error, `:flow_complete_and_claim_unsupported`). The SDK decides before
+  sending, so a request the server may have run is never sent again.
+- A pipeline of exactly two typed commands, `FLOW.COMPLETE_MANY` then
+  `FLOW.CLAIM_DUE`, is sent as one `FLOW.COMPLETE_AND_CLAIM` when the server
+  advertises it, and as a plain `PIPELINE` otherwise.
+- `Flow.PushSubscription.stream/2`: a lazy `Enumerable` of push batches
+  (`auto_credits: true` grants a credit per received job). It halts on local
+  close or timeout and raises `FerricStore.Error` when the server ends the
+  subscription.
+- `FerricStore.Queue.Worker`, a supervised queue worker. Pull mode completes
+  the jobs the handler finished before its next claim, and retries a
+  completion that failed as a whole. With compact claims
+  (`claim_opts: [payload: false, include_record: false]`) it completes and
+  claims in one round trip; claims with payloads keep two calls, so every
+  batch has the same job shape. Push mode needs compact claims, since push
+  batches carry no payload; `mode: :auto` uses push when `:target` is set,
+  claims are compact and the server supports push. When the server ends the
+  subscription the worker stops with `{:push_closed, reason}`.
+- `FerricStore.Workflow.Worker`, a supervised workflow worker that claims
+  every registered state each cycle and applies the handler's outcome
+  (complete, transition, advance, retry, fail or wait for children).
+- `Queue.enqueue_many/3`, `Queue.complete_many/3`,
+  `Queue.complete_and_claim/3`, `Queue.open_push_subscription/3`,
+  `Workflow.complete_and_claim/4` and `Workflow.open_push_subscription/4`.
+- Embedded `ferricstore2` node: `FerricStore.embedded/1` starts a local
+  `ferricstore2` process (loopback, ephemeral port, durable `data_dir`) and
+  returns a connected client; `FerricStore.close/2` stops the node, and so
+  does the owner's exit. `FerricStore.Embedded.url/1` returns its URL. The
+  binary comes from `:binary_path`, `FERRICSTORE_BINARY` or `PATH`.
+- Pub/Sub sessions (`FerricStore.PubSub`, `FerricStore.PubSub.Session`,
+  `FerricStore.PubSub.Message`): `SUBSCRIBE`, `PSUBSCRIBE` and sharded
+  `SSUBSCRIBE` with `recv/2` and `stream/2`, plus `SPUBLISH`,
+  `PUBSUB SHARDCHANNELS` and `PUBSUB SHARDNUMSUB`. Closing a session sends
+  `SUNSUBSCRIBE` only after `ssubscribe/3`.
+- Commands sent with `FerricStore.command/4` route to the owner of their keys
+  when all keys share a slot (`FerricStore.CommandRouting`), including the
+  FerricStore 0.12.16-0.12.17 commands (sorted-set algebra, blocking pops,
+  stream groups, `LMPOP`, `LCS`, `SORT`, `BITFIELD`, hash field expiration,
+  Bloom/Cuckoo inserts).
+- `wait_for_children/4` accepts per-child `:state`, `:priority`,
+  `:run_at_ms`, `:attributes`, `:values` and `:value_refs`, and shared
+  `:attributes`, `:values`, `:value_refs` and `:retention_ttl_ms`.
+- `FerricStore.Codec.JSON`, a JSON codec backed by `Jason`, matching the
+  Python and TypeScript SDKs.
+
+## 0.17.0 - 2026-12-10
+
+- `Flow.complete_and_claim/4` completes claimed jobs and claims the next batch
+  in one round trip and returns `%{completed: ..., claimed: [...]}`. It needs
+  a server that advertises `flow_complete_and_claim_v1` (ferricstore2 0.2.2
+  or newer); other servers return an error. Native opcode 0x025C.
+- Push delivery (servers that advertise `flow_push_batch_v1`):
+  `Flow.open_push_subscription/3` starts a `Flow.PushSubscription` on its own
+  connection. The server claims for you and pushes at most as many Flows as
+  you granted credits; read batches with `PushSubscription.recv/2`, add
+  credits with `grant_credits/3` (no reply by default) and stop with
+  `close/2`. Native opcodes 0x025D-0x0260.
 
 ## 0.16.0 - 2026-12-05
 
