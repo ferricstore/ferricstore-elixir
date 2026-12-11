@@ -54,20 +54,30 @@ defmodule FerricStore.Flow.CompactCodecsIntegrationTest do
     assert ["p1"] = Flow.value_mget(client, [record["payload_ref"]], max_bytes: 1024)
 
     page =
-      Flow.query(
-        client,
-        "FROM runs WHERE partition_key = @p AND type = @t ORDER BY updated_at_ms DESC LIMIT 10 RETURN RECORDS",
-        %{"p" => partition, "t" => type}
-      )
+      eventually(fn ->
+        res =
+          Flow.query(
+            client,
+            "FROM runs WHERE partition_key = @p AND type = @t ORDER BY updated_at_ms DESC LIMIT 10 RETURN RECORDS",
+            %{"p" => partition, "t" => type}
+          )
+
+        if length(res.records) == 3, do: {:ok, res}, else: {:retry, res}
+      end)
 
     assert length(page.records) == 3
 
     count =
-      Flow.query(
-        client,
-        "FROM runs WHERE partition_key = @p AND type = @t RETURN COUNT",
-        %{"p" => partition, "t" => type}
-      )
+      eventually(fn ->
+        res =
+          Flow.query(
+            client,
+            "FROM runs WHERE partition_key = @p AND type = @t RETURN COUNT",
+            %{"p" => partition, "t" => type}
+          )
+
+        if res.count == 3, do: {:ok, res}, else: {:retry, res}
+      end)
 
     assert count.count == 3
 
@@ -95,5 +105,25 @@ defmodule FerricStore.Flow.CompactCodecsIntegrationTest do
              ["OK", "OK"],
              ["ok", "ok"]
            ]
+  end
+
+  defp eventually(fun, attempts \\ 200)
+
+  defp eventually(fun, attempts) when attempts > 0 do
+    case fun.() do
+      {:ok, result} ->
+        result
+
+      {:retry, _last} ->
+        Process.sleep(50)
+        eventually(fun, attempts - 1)
+    end
+  end
+
+  defp eventually(fun, 0) do
+    case fun.() do
+      {:ok, result} -> result
+      {:retry, last} -> last
+    end
   end
 end

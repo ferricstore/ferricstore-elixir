@@ -2,11 +2,11 @@
 
 ## Unreleased
 
-- Native `HELLO` now negotiates `compact_flow_responses: true` with
-  `flow_claim_jobs_v1`, `flow_query_result_v1`, `flow_record_v1`, and
-  `ok_list_v1`, enabling compact `FLOW.QUERY` (`0xA0`), `FLOW.GET` (`0x84`),
-  `FLOW.CLAIM_DUE` (`0x80`), and batch OK-list (`0x81`) replies on servers
-  including `ferricstore2`.
+- Native `HELLO` now requests `flow_claim_jobs_v1`, `flow_query_result_v1`,
+  `flow_record_v1`, and `ok_list_v1` in `compact_response_codecs` while keeping
+  `compact_flow_responses: false` so Elixir FerricStore servers preserve
+  full-record `FLOW.CLAIM_DUE` replies and servers with per-codec selection
+  (`ferricstore2`) enable each listed codec.
 - `Flow.value_mget/3` on native connections now encodes compact `0x9D`
   `FLOW.VALUE.MGET` request frames when only `refs` and optional `max_bytes`
   are supplied.
