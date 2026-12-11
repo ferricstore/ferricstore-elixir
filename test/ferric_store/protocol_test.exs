@@ -642,9 +642,35 @@ defmodule FerricStore.ProtocolTest do
       )
 
     for opcode <- opcodes do
+      assert {:ok, ["OK"]} =
+               Protocol.decode_compact_response_payload(opcode, <<0x81, 1::32>>)
+
       assert {:ok, ["OK", "OK", "OK"]} =
                Protocol.decode_compact_response_payload(opcode, <<0x81, 3::32>>)
     end
+  end
+
+  test "encodes compact 0x9D FLOW.VALUE.MGET payloads with optional max_bytes" do
+    assert {:ok,
+            <<0x9D, -9_223_372_036_854_775_808::signed-64, 2::32, 5::32, "ref-1", 5::32, "ref-2">>} =
+             Protocol.compact_flow_value_mget_payload(%{"refs" => ["ref-1", "ref-2"]})
+
+    assert {:ok, <<0x9D, 4096::signed-64, 1::32, 5::32, "ref-1">>} =
+             Protocol.compact_flow_value_mget_payload(%{
+               "refs" => ["ref-1"],
+               "max_bytes" => 4096
+             })
+
+    assert :error = Protocol.compact_flow_value_mget_payload(%{"refs" => []})
+
+    assert :error =
+             Protocol.compact_flow_value_mget_payload(%{"refs" => ["ref-1"], "max_bytes" => -1})
+
+    assert :error =
+             Protocol.compact_flow_value_mget_payload(%{
+               "refs" => ["ref-1"],
+               "value_max_bytes" => 64
+             })
   end
 
   test "rejects obsolete top-level compact item tags for pipeline responses" do

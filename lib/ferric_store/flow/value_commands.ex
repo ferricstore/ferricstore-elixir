@@ -64,7 +64,7 @@ defmodule FerricStore.Flow.ValueCommands do
       |> put_if_present("payload_max_bytes", Keyword.get(opts, :payload_max_bytes))
 
     client
-    |> RequestRuntime.request(Protocol.opcode(:flow_value_mget), payload, opts, context)
+    |> RequestRuntime.request_value_mget(payload, opts, context)
     |> Response.decode_values(opts, refs, context)
   end
 

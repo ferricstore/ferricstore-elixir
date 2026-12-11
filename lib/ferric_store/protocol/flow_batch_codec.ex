@@ -1,7 +1,11 @@
 defmodule FerricStore.Protocol.FlowBatchCodec do
   @moduledoc false
 
-  alias FerricStore.Protocol.{FlowCompleteBatchCodec, FlowCreateBatchCodec}
+  alias FerricStore.Protocol.{
+    FlowCompleteBatchCodec,
+    FlowCreateBatchCodec,
+    FlowValueMgetCodec
+  }
 
   defdelegate create_many_payload(payload), to: FlowCreateBatchCodec
   defdelegate create_many_iodata_payload(payload), to: FlowCreateBatchCodec
@@ -22,4 +26,7 @@ defmodule FerricStore.Protocol.FlowBatchCodec do
   defdelegate complete_many_iodata_payload(payload, item_count),
     to: FlowCompleteBatchCodec,
     as: :iodata_payload
+
+  defdelegate value_mget_payload(payload), to: FlowValueMgetCodec, as: :payload
+  defdelegate value_mget_iodata_payload(payload), to: FlowValueMgetCodec, as: :iodata_payload
 end

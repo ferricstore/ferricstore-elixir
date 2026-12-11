@@ -75,6 +75,13 @@ defmodule FerricStore.Protocol do
   def compact_flow_complete_many_iodata_payload(payload, item_count),
     do: FlowBatchCodec.complete_many_iodata_payload(payload, item_count)
 
+  def compact_flow_value_mget_payload(payload),
+    do: FlowBatchCodec.value_mget_payload(payload)
+
+  @doc false
+  def compact_flow_value_mget_iodata_payload(payload),
+    do: FlowBatchCodec.value_mget_iodata_payload(payload)
+
   def decode_response_header(header), do: FrameCodec.decode_response_header(header)
 
   def decode_response_body(flags, opcode, body),
