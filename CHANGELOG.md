@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0 - 2026-12-11
 
 - `Flow.complete_and_claim/4` now works on servers that do not advertise
   `flow_complete_and_claim_v1`: it runs `Flow.complete_many/3` then
