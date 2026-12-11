@@ -69,7 +69,7 @@ defmodule FerricStore.Protocol.ResponseDecoder do
 
   defp decode_response_value(opcode, @status_ok, <<0x81, count::32>>)
        when opcode in @ok_count_opcodes and count <= @max_collection_items,
-       do: {:ok, if(count == 1, do: "OK", else: List.duplicate("OK", count))}
+       do: {:ok, List.duplicate("OK", count)}
 
   defp decode_response_value(opcode, @status_ok, <<0x81, _count::32>>)
        when opcode in @ok_count_opcodes,

@@ -1884,8 +1884,13 @@ defmodule FerricStore.FlowTest do
     assert [%{large: true}, nil] =
              Flow.value_mget(client, ["ref-1", "ref-2"], codec: codec, timeout: 654)
 
-    assert_received {:native, opcode, %{"refs" => ["ref-1", "ref-2"]}, [timeout: 654]}
+    assert_received {:native, opcode, {:custom_payload, compact_body}, [timeout: 654]}
     assert opcode == Protocol.opcode(:flow_value_mget)
+
+    assert {:ok, expected_body} =
+             Protocol.compact_flow_value_mget_payload(%{"refs" => ["ref-1", "ref-2"]})
+
+    assert IO.iodata_to_binary(compact_body) == expected_body
   end
 
   test "Flow stops application response decoding when the request deadline expires" do
