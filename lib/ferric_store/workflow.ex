@@ -162,30 +162,25 @@ defmodule FerricStore.Workflow do
     Flow.open_push_subscription(target, workflow.type, merged)
   end
 
-  def complete(%__MODULE__{} = workflow, id, opts) do
-    with_flow_options(
-      :complete,
-      [codec: workflow.codec],
-      opts,
-      &Flow.complete(workflow.client, id, &1)
-    )
-  end
+  def complete(%__MODULE__{} = workflow, id, opts),
+    do: settle(workflow, :complete, id, opts, &Flow.complete/3)
 
-  def retry(%__MODULE__{} = workflow, id, opts) do
-    with_flow_options(
-      :retry,
-      [codec: workflow.codec],
-      opts,
-      &Flow.retry(workflow.client, id, &1)
-    )
-  end
+  def retry(%__MODULE__{} = workflow, id, opts),
+    do: settle(workflow, :retry, id, opts, &Flow.retry/3)
 
-  def fail(%__MODULE__{} = workflow, id, opts) do
+  def fail(%__MODULE__{} = workflow, id, opts),
+    do: settle(workflow, :fail, id, opts, &Flow.fail/3)
+
+  @doc "Hands a claimed Flow back to its state with no attempt spent; see `FerricStore.Flow.release/3`."
+  def release(%__MODULE__{} = workflow, id, opts),
+    do: settle(workflow, :release, id, opts, &Flow.release/3)
+
+  defp settle(workflow, operation, id, opts, function) do
     with_flow_options(
-      :fail,
+      operation,
       [codec: workflow.codec],
       opts,
-      &Flow.fail(workflow.client, id, &1)
+      &function.(workflow.client, id, &1)
     )
   end
 

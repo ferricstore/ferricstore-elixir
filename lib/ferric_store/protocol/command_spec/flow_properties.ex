@@ -52,7 +52,8 @@ defmodule FerricStore.Protocol.CommandSpec.FlowProperties do
       :flow_transition_many,
       :flow_retry_many,
       :flow_fail_many,
-      :flow_cancel_many
+      :flow_cancel_many,
+      :flow_release_many
     ],
     claim: [:flow_claim_due, :flow_reclaim],
     state_id: [
@@ -70,6 +71,7 @@ defmodule FerricStore.Protocol.CommandSpec.FlowProperties do
       :flow_get,
       :flow_governance_ledger,
       :flow_history,
+      :flow_release,
       :flow_retry,
       :flow_rewind,
       :flow_signal,
@@ -97,6 +99,7 @@ defmodule FerricStore.Protocol.CommandSpec.FlowProperties do
     flow_complete: 2,
     flow_retry: 2,
     flow_fail: 2,
+    flow_release: 2,
     flow_extend_lease: 2,
     flow_transition: 3,
     flow_step_continue: 4,

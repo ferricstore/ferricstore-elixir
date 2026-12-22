@@ -12,11 +12,11 @@ defmodule FerricStore.Flow.PolicySnapshot do
   @max_generation PolicyUpdateValidator.max_generation()
 
   @known_fields ~w(
-    type generation state version mode max_active_ms retry retention
+    type generation state version mode max_active_ms max_releases retry retention
     indexed_attributes indexed_state_meta governance states
   )
   @known_atom_fields ~w(
-    type generation state version mode max_active_ms retry retention
+    type generation state version mode max_active_ms max_releases retry retention
     indexed_attributes indexed_state_meta governance states
   )a
 
@@ -28,6 +28,7 @@ defmodule FerricStore.Flow.PolicySnapshot do
     :version,
     :mode,
     :max_active_ms,
+    :max_releases,
     :retry,
     :retention,
     :indexed_attributes,
@@ -47,6 +48,7 @@ defmodule FerricStore.Flow.PolicySnapshot do
           version: term(),
           mode: state_mode(),
           max_active_ms: pos_integer() | :infinity | nil,
+          max_releases: non_neg_integer() | nil,
           retry: map() | nil,
           retention: map() | nil,
           indexed_attributes: [binary()] | nil,
@@ -72,6 +74,7 @@ defmodule FerricStore.Flow.PolicySnapshot do
          version: Types.get(value, "version"),
          mode: mode,
          max_active_ms: normalize_infinity(Types.get(value, "max_active_ms")),
+         max_releases: Types.get(value, "max_releases"),
          retry: Types.get(value, "retry"),
          retention: Types.get(value, "retention"),
          indexed_attributes: Types.get(value, "indexed_attributes"),

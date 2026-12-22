@@ -8,6 +8,8 @@ defmodule FerricStore.Flow.Options.StringValueValidator do
   }
 
   @max_ref_bytes 4_096
+  # The server keeps a release's reason in the Flow's history.
+  @max_release_reason_bytes 64
 
   @binary_or_nil %{
     correlation_id: [:create],
@@ -41,6 +43,7 @@ defmodule FerricStore.Flow.Options.StringValueValidator do
            validate_options(operation, opts, @nonempty_binary_or_nil, :nonempty_binary_or_nil),
          :ok <- HistoryCursorValidator.validate(operation, opts),
          :ok <- ListReturnValidator.validate(operation, opts),
+         :ok <- validate_release_reason(operation, opts),
          do: validate_reference_sizes(operation, opts)
   end
 
@@ -60,6 +63,11 @@ defmodule FerricStore.Flow.Options.StringValueValidator do
        do: validate_present(operation, opts, :state, :state_selector)
 
   defp validate_state(_operation, _opts), do: :ok
+
+  defp validate_release_reason(operation, opts) when operation in [:release, :release_many],
+    do: validate_present(operation, opts, :reason, :release_reason)
+
+  defp validate_release_reason(_operation, _opts), do: :ok
 
   defp validate_options(operation, opts, specs, domain) do
     Enum.reduce_while(specs, :ok, fn {option, operations}, :ok ->
@@ -100,11 +108,15 @@ defmodule FerricStore.Flow.Options.StringValueValidator do
   defp valid?(:nonempty_binary_or_nil, value),
     do: is_nil(value) or valid?(:nonempty_binary, value)
 
+  defp valid?(:release_reason, value),
+    do: valid?(:nonempty_binary, value) and byte_size(value) <= @max_release_reason_bytes
+
   defp valid?(:state_selector, value), do: value == :any or valid?(:nonempty_binary, value)
 
   defp expectation(:nonempty_binary), do: :expected_nonempty_binary
   defp expectation(:binary_or_nil), do: :expected_binary_or_nil
   defp expectation(:nonempty_binary_or_nil), do: :expected_nonempty_binary_or_nil
+  defp expectation(:release_reason), do: {:expected_bytes, 1..@max_release_reason_bytes}
   defp expectation(:state_selector), do: :expected_state_selector
 
   defp invalid(operation, option, expectation),

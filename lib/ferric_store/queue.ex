@@ -67,19 +67,8 @@ defmodule FerricStore.Queue do
     )
   end
 
-  def complete(%__MODULE__{} = queue, job, opts \\ []) do
-    with_flow_options(
-      :complete,
-      [
-        partition_key: Types.get(job, :partition_key),
-        lease_token: Types.get(job, :lease_token),
-        fencing_token: Types.get(job, :fencing_token),
-        codec: queue.codec
-      ],
-      opts,
-      &Flow.complete(queue.client, Types.get(job, :id), &1)
-    )
-  end
+  def complete(%__MODULE__{} = queue, job, opts \\ []),
+    do: settle(queue, :complete, job, opts, &Flow.complete/3)
 
   @doc "Completes a batch of claimed jobs in one `FLOW.COMPLETE_MANY` request."
   def complete_many(%__MODULE__{} = queue, jobs, opts \\ []) do
@@ -109,17 +98,20 @@ defmodule FerricStore.Queue do
     Flow.open_push_subscription(target, queue.type, merged)
   end
 
-  def fail(%__MODULE__{} = queue, job, opts \\ []) do
+  def fail(%__MODULE__{} = queue, job, opts \\ []),
+    do: settle(queue, :fail, job, opts, &Flow.fail/3)
+
+  @doc "Hands a claimed job back with no attempt spent; see `FerricStore.Flow.release/3`."
+  def release(%__MODULE__{} = queue, job, opts \\ []),
+    do: settle(queue, :release, job, opts, &Flow.release/3)
+
+  @doc "Releases a batch of claimed jobs in one request; see `FerricStore.Flow.release_many/3`."
+  def release_many(%__MODULE__{} = queue, jobs, opts \\ []) do
     with_flow_options(
-      :fail,
-      [
-        partition_key: Types.get(job, :partition_key),
-        lease_token: Types.get(job, :lease_token),
-        fencing_token: Types.get(job, :fencing_token),
-        codec: queue.codec
-      ],
+      :release_many,
+      [codec: queue.codec],
       opts,
-      &Flow.fail(queue.client, Types.get(job, :id), &1)
+      &Flow.release_many(queue.client, jobs, &1)
     )
   end
 
@@ -178,6 +170,20 @@ defmodule FerricStore.Queue do
 
   defp task_exit_reason(reason) when is_atom(reason), do: Atom.to_string(reason)
   defp task_exit_reason(reason), do: FailureFormatter.inspect_term(reason)
+
+  defp settle(queue, operation, job, opts, function) do
+    with_flow_options(
+      operation,
+      [
+        partition_key: Types.get(job, :partition_key),
+        lease_token: Types.get(job, :lease_token),
+        fencing_token: Types.get(job, :fencing_token),
+        codec: queue.codec
+      ],
+      opts,
+      &function.(queue.client, Types.get(job, :id), &1)
+    )
+  end
 
   defp with_flow_options(operation, defaults, opts, function) do
     case Options.merge(operation, defaults, opts) do

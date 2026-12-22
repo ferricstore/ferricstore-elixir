@@ -73,7 +73,9 @@ defmodule FerricStore.SDK.FlowCommands do
       budget_release: :flow_budget_release,
       fork: :flow_fork,
       fork_get: :flow_fork_get,
-      fork_cancel: :flow_fork_cancel
+      fork_cancel: :flow_fork_cancel,
+      release: :flow_release,
+      release_many: :flow_release_many
     ]
   end
 end

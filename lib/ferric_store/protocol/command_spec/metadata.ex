@@ -92,6 +92,7 @@ defmodule FerricStore.Protocol.CommandSpec.Metadata do
     flow_retry_many: %{field: "items", atom_field: :items, type: :list},
     flow_fail_many: %{field: "items", atom_field: :items, type: :list},
     flow_cancel_many: %{field: "items", atom_field: :items, type: :list},
+    flow_release_many: %{field: "items", atom_field: :items, type: :list},
     flow_run_steps_many: %{field: "items", atom_field: :items, type: :list}
   }
 

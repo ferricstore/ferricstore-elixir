@@ -6,11 +6,8 @@ defmodule FerricStore.Flow.Payload.Batch do
   alias FerricStore.BoundedList
   alias FerricStore.Codec.Raw
   alias FerricStore.DeadlineBudget
-  alias FerricStore.Flow.Payload.CreateManyItems
+  alias FerricStore.Flow.Payload.{ClaimedItem, CreateManyItems}
   alias FerricStore.RequestLimits
-  alias FerricStore.Types
-
-  import FerricStore.Protocol.ValueDomain, only: [is_signed_64_integer: 1]
 
   @max_many_items RequestLimits.max_batch_items()
 
@@ -152,42 +149,8 @@ defmodule FerricStore.Flow.Payload.Batch do
     if Keyword.get(opts, :return_ok_on_success, false), do: "OK_ON_SUCCESS"
   end
 
-  defp complete_many_item(%{} = job) when map_size(job) <= 4 do
-    with {:ok, normalized} <- Types.normalize_map_keys_result(job),
-         true <-
-           only_keys?(normalized, ["id", "partition_key", "lease_token", "fencing_token"]),
-         id when is_binary(id) and id != "" <- Map.get(normalized, "id"),
-         lease_token when is_binary(lease_token) and lease_token != "" <-
-           Map.get(normalized, "lease_token"),
-         fencing_token when is_signed_64_integer(fencing_token) and fencing_token >= 0 <-
-           Map.get(normalized, "fencing_token"),
-         partition_key <- Map.get(normalized, "partition_key"),
-         true <- is_nil(partition_key) or (is_binary(partition_key) and partition_key != "") do
-      if partition_key,
-        do: {:ok, [id, partition_key, lease_token, fencing_token]},
-        else: {:ok, [id, lease_token, fencing_token]}
-    else
-      _invalid -> invalid_complete_many_item(job)
-    end
+  defp complete_many_item(job) do
+    with :error <- ClaimedItem.encode(job),
+         do: {:error, {:invalid_flow_complete_many_item, job}}
   end
-
-  defp complete_many_item(%{} = job), do: invalid_complete_many_item(job)
-
-  defp complete_many_item({id, lease_token, fencing_token})
-       when is_binary(id) and id != "" and is_binary(lease_token) and lease_token != "" and
-              is_signed_64_integer(fencing_token) and fencing_token >= 0,
-       do: {:ok, [id, lease_token, fencing_token]}
-
-  defp complete_many_item({id, partition_key, lease_token, fencing_token})
-       when is_binary(id) and id != "" and is_binary(partition_key) and partition_key != "" and
-              is_binary(lease_token) and lease_token != "" and
-              is_signed_64_integer(fencing_token) and fencing_token >= 0,
-       do: {:ok, [id, partition_key, lease_token, fencing_token]}
-
-  defp complete_many_item(job), do: invalid_complete_many_item(job)
-
-  defp only_keys?(map, allowed), do: Enum.all?(Map.keys(map), &(&1 in allowed))
-
-  defp invalid_complete_many_item(item),
-    do: {:error, {:invalid_flow_complete_many_item, item}}
 end
