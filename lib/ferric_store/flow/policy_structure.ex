@@ -5,7 +5,7 @@ defmodule FerricStore.Flow.PolicyStructure do
   alias FerricStore.Flow.{PolicyOptionStructure, PolicyStateStructure}
 
   @set_options ~w(
-    expected_generation replace indexed_state_meta indexed_attributes max_active_ms retry retention states
+    expected_generation replace indexed_state_meta indexed_attributes max_active_ms max_releases retry retention states
   )
 
   def set_options(opts) do

@@ -30,7 +30,16 @@ end)
 `run_once/3` claims jobs with `FLOW.CLAIM_DUE` and then completes or fails each
 job.
 
-For production workers, wrap `run_once/3` in a supervised process:
+For production workers, supervise `FerricStore.Queue.Worker`, which polls or
+takes pushed jobs, runs `:concurrency` handlers and can be drained:
+
+```elixir
+children = [
+  {FerricStore.Queue.Worker, queue: queue, concurrency: 8, handler: &MyApp.Email.send/1}
+]
+```
+
+Or wrap `run_once/3` in a process of your own:
 
 ```elixir
 defmodule EmailWorker do
@@ -229,6 +238,30 @@ and each `FerricStore.Flow.ChildResult` has a `status` of `"running"`,
 `"completed"`, `"failed"`, or `"cancelled"`. Fan-in needs FerricStore 0.11.19
 or newer. `FerricStore.Flow.Children` offers the same two functions on a client
 for code outside a `FerricStore.Workflow`.
+
+## Release
+
+A worker that cannot run a job for a reason of its own, such as a shutdown or
+the wrong model in memory, hands it back. The job is due again at once or at
+`:run_at_ms`, and unlike a retry it spends no attempt. `:reason` (1 to 64 bytes)
+goes to the Flow's history:
+
+```elixir
+FerricStore.Flow.release(client, job["id"],
+  partition_key: job["partition_key"],
+  lease_token: job["lease_token"],
+  fencing_token: job["fencing_token"],
+  reason: "wrong model"
+)
+```
+
+`FerricStore.Queue.release/3` takes the claimed job itself, and `release_many/3`
+takes a batch. A handler of `run_once/3` or of either worker returns
+`{:release, reason: "wrong model"}`. `drain/2` releases a stopping worker's jobs
+for you; see [Graceful shutdown](production.md#graceful-shutdown).
+
+Release needs ferricstore2 0.2.11 or newer. Another server answers with an
+unknown command error, and the job keeps its lease.
 
 ## Retry, fail, cancel
 

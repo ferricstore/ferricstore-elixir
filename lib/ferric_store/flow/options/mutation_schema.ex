@@ -3,6 +3,7 @@ defmodule FerricStore.Flow.Options.MutationSchema do
 
   @transport [:timeout, :call_timeout, :lane_id]
   @codec [:codec]
+  @release [:now_ms, :partition_key, :run_at_ms, :reason, :codec]
 
   @terminal [
     :lease_token,
@@ -121,25 +122,11 @@ defmodule FerricStore.Flow.Options.MutationSchema do
          :attributes_delete,
          :state_meta
        ] ++ @codec ++ @transport},
+    release:
+      {[:fencing_token, :lease_token], [:lease_token, :fencing_token | @release] ++ @transport},
+    release_many: {[], [:independent | @release] ++ @transport},
     fail: {[:fencing_token, :lease_token], [:error | @terminal] ++ @codec ++ @transport},
-    cancel:
-      {[:fencing_token],
-       [
-         :fencing_token,
-         :now_ms,
-         :lease_token,
-         :partition_key,
-         :reason,
-         :ttl_ms,
-         :attributes,
-         :attributes_merge,
-         :attributes_delete,
-         :state_meta,
-         :values,
-         :value_refs,
-         :drop_values,
-         :override_values
-       ] ++ @codec ++ @transport},
+    cancel: {[:fencing_token], [:reason | @terminal -- [:payload]] ++ @codec ++ @transport},
     fork:
       {[:to_event, :group, :arm],
        [

@@ -5,7 +5,7 @@ defmodule FerricStore.Flow.Options.Admission do
   alias FerricStore.OptionList
 
   @max_options 64
-  @mutation_operations ~w(create create_many transition complete complete_many retry fail cancel signal fork fork_get fork_cancel)a
+  @mutation_operations ~w(create create_many transition complete complete_many retry release release_many fail cancel signal fork fork_get fork_cancel)a
 
   @spec validate(atom(), term()) :: :ok | {:error, term()}
   def validate(operation, opts) do

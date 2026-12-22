@@ -26,6 +26,9 @@ defmodule FerricStore.Flow.LifecycleCommands do
   def retry(client, id, opts),
     do: request(client, :retry, :flow_retry, id, opts, &Payload.retry_payload(id, &1))
 
+  def release(client, id, opts),
+    do: request(client, :release, :flow_release, id, opts, &Payload.release_payload(id, &1))
+
   def fail(client, id, opts),
     do: request(client, :fail, :flow_fail, id, opts, &Payload.fail_payload(id, &1))
 

@@ -20,6 +20,9 @@ defmodule FerricStore.Flow do
   def complete(client, id, opts), do: LifecycleCommands.complete(client, id, opts)
   def retry(client, id, opts), do: LifecycleCommands.retry(client, id, opts)
   def fail(client, id, opts), do: LifecycleCommands.fail(client, id, opts)
+
+  @doc "Hands a claimed Flow back, for a worker that must stop; no attempt is spent. `:run_at_ms` delays it, `:reason` (1 to 64 bytes) goes to its history. Needs ferricstore2 0.2.11+."
+  def release(client, id, opts), do: LifecycleCommands.release(client, id, opts)
   def cancel(client, id, opts), do: LifecycleCommands.cancel(client, id, opts)
   def signal(client, id, opts), do: LifecycleCommands.signal(client, id, opts)
 
@@ -32,6 +35,9 @@ defmodule FerricStore.Flow do
   def step(client, job, opts), do: DurableStep.step(client, job, opts)
   def create_many(client, items, opts), do: BatchCommands.create_many(client, items, opts)
   def complete_many(client, jobs, opts \\ []), do: BatchCommands.complete_many(client, jobs, opts)
+
+  @doc "Releases claimed Flows, given as in `complete_many/3`. With `independent: true` one that is refused stops no other, and the answer has an entry for each Flow."
+  def release_many(client, jobs, opts \\ []), do: BatchCommands.release_many(client, jobs, opts)
 
   def complete_and_claim(client, jobs, type, opts),
     do: CompleteAndClaim.run(client, jobs, type, opts)
@@ -76,7 +82,6 @@ defmodule FerricStore.Flow do
   def policy_get(client, type, opts \\ []), do: PolicyCommands.get(client, type, opts)
   def value_put(client, value, opts \\ []), do: ValueCommands.put(client, value, opts)
   def value_mget(client, refs, opts \\ []), do: ValueCommands.mget(client, refs, opts)
-
   def get_payload(id, opts \\ []), do: Payload.get_payload(id, opts)
   def history_payload(id, opts \\ []), do: Payload.history_payload(id, opts)
   def create_payload(id, opts), do: Payload.create_payload(id, opts)
@@ -89,11 +94,6 @@ defmodule FerricStore.Flow do
   def cancel_payload(id, opts), do: Payload.cancel_payload(id, opts)
   def signal_payload(id, opts), do: Payload.signal_payload(id, opts)
   def complete_many_payload(jobs, opts \\ []), do: Payload.complete_many_payload(jobs, opts)
-  def policy_set_payload(type, opts), do: unwrap_policy(PolicyCommand.set_payload(type, opts))
-
-  def policy_get_payload(type, opts \\ []),
-    do: unwrap_policy(PolicyCommand.get_payload(type, opts))
-
-  defp unwrap_policy({:ok, payload}), do: payload
-  defp unwrap_policy({:error, _reason} = error), do: error
+  def policy_set_payload(type, opts), do: Payload.ok(PolicyCommand.set_payload(type, opts))
+  def policy_get_payload(type, opts \\ []), do: Payload.ok(PolicyCommand.get_payload(type, opts))
 end

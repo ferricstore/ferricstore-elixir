@@ -4,8 +4,11 @@ defmodule FerricStore.Flow.PolicyIndexValidator do
   alias FerricStore.BoundedList
   alias FerricStore.Flow.{MaxActive, PolicyValidation}
 
+  @max_releases 1_000_000
+
   def validate(options) do
     with :ok <- validate_max_active_ms(Map.fetch(options, "max_active_ms")),
+         :ok <- validate_max_releases(Map.fetch(options, "max_releases")),
          :ok <- validate_attributes(Map.fetch(options, "indexed_attributes")) do
       validate_state_meta(Map.fetch(options, "indexed_state_meta"))
     end
@@ -18,6 +21,13 @@ defmodule FerricStore.Flow.PolicyIndexValidator do
       do: :ok,
       else: PolicyValidation.error("max_active_ms")
   end
+
+  defp validate_max_releases(:error), do: :ok
+
+  defp validate_max_releases({:ok, value}) when is_integer(value) and value in 0..@max_releases,
+    do: :ok
+
+  defp validate_max_releases({:ok, _value}), do: PolicyValidation.error("max_releases")
 
   defp validate_attributes(:error), do: :ok
   defp validate_attributes({:ok, nil}), do: :ok

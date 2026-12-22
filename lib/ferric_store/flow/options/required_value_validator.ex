@@ -5,14 +5,14 @@ defmodule FerricStore.Flow.Options.RequiredValueValidator do
 
   @nonempty_binary_options %{
     from_state: [:transition],
-    lease_token: [:complete, :fail, :retry, :transition],
+    lease_token: [:complete, :fail, :release, :retry, :transition],
     signal: [:signal],
     to_state: [:transition],
     type: [:create, :create_many, :list, :search, :terminals, :failures, :stuck],
     worker: [:claim_due]
   }
   @nonnegative_integer_options %{
-    fencing_token: [:cancel, :complete, :fail, :retry, :transition]
+    fencing_token: [:cancel, :complete, :fail, :release, :retry, :transition]
   }
   @spec validate(atom(), keyword()) :: :ok | {:error, term()}
   def validate(operation, opts) do

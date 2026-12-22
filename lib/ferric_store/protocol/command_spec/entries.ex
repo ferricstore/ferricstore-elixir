@@ -120,6 +120,8 @@ defmodule FerricStore.Protocol.CommandSpec.Entries do
     flow_fork: {"FLOW.FORK", 0x0259},
     flow_fork_get: {"FLOW.FORK.GET", 0x025A},
     flow_fork_cancel: {"FLOW.FORK.CANCEL", 0x025B},
+    flow_release: {"FLOW.RELEASE", 0x0261},
+    flow_release_many: {"FLOW.RELEASE_MANY", 0x0262},
     cluster_health: {"CLUSTER.HEALTH", 0x0301},
     cluster_stats: {"CLUSTER.STATS", 0x0302},
     cluster_keyslot: {"CLUSTER.KEYSLOT", 0x0303},

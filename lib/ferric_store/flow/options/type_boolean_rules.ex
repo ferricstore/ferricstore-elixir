@@ -13,7 +13,7 @@ defmodule FerricStore.Flow.Options.TypeBooleanRules do
       include_cold: [:history | @cold_queries],
       include_record: [:claim_due],
       include_state: [:claim_due],
-      independent: [:complete_many, :create_many],
+      independent: [:complete_many, :create_many, :release_many],
       local_cache: [:value_put],
       override: [:value_put],
       payload: [:claim_due, :get],

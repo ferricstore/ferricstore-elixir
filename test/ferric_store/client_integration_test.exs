@@ -390,7 +390,7 @@ defmodule FerricStore.ClientIntegrationTest do
       |> Enum.uniq()
       |> Enum.sort()
 
-    assert length(commands) == 70
+    assert length(commands) == 72
 
     Enum.each(commands, fn command ->
       case CommandSpec.fetch(command) do
@@ -1889,6 +1889,8 @@ defmodule FerricStore.ClientIntegrationTest do
       :fork,
       :fork_get,
       :fork_cancel,
+      :release,
+      :release_many,
       :spawn_children,
       :retention_cleanup,
       :step_continue,

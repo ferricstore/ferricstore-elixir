@@ -65,11 +65,11 @@ defmodule FerricStore.Flow.Options.QuerySchema do
          :indexed_state_meta,
          :indexed_attributes,
          :max_active_ms,
+         :max_releases,
          :retry,
          :retention,
          :states
-       ] ++
-         @transport},
+       ] ++ @transport},
     policy_get: {[], [:state | @transport]},
     search:
       {[:type],
