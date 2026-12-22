@@ -87,6 +87,52 @@ defmodule FerricStore.Flow.CompleteAndClaimFallbackTest do
     end
   end
 
+  # The fused request is a compact native frame, which HTTP has no form for.
+  describe "an HTTP client" do
+    setup do
+      test = self()
+      bypass = Bypass.open()
+
+      Bypass.expect(bypass, "POST", "/v1/commands", fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        [%{"command" => command}] = Jason.decode!(body)["commands"]
+        send(test, {:http_command, command})
+
+        value =
+          if command == "FLOW.CLAIM_DUE", do: [["job-2", "tenant-a", "lease-2", 4]], else: "OK"
+
+        results = [%{"status" => "ok", "value" => value}]
+        envelope = %{"encoding" => "ferricstore-json-v1", "results" => results}
+        Plug.Conn.send_resp(conn, 200, Jason.encode!(envelope))
+      end)
+
+      {:ok, client} = FerricStore.start_link(url: "http://127.0.0.1:#{bypass.port}")
+      on_exit(fn -> FerricStore.close(client) end)
+      %{client: client}
+    end
+
+    test "complete_and_claim runs both commands", %{client: client} do
+      assert %{completed: "OK", claimed: [%{"id" => "job-2", "lease_token" => "lease-2"}]} =
+               FerricStore.Flow.complete_and_claim(client, [@job], "emails", worker: "w1")
+
+      assert_received {:http_command, "FLOW.COMPLETE_MANY"}
+      assert_received {:http_command, "FLOW.CLAIM_DUE"}
+      refute_received {:http_command, _more}
+    end
+
+    test "fallback: false reports the transport cannot run it, without sending anything", %{
+      client: client
+    } do
+      assert {:error, %FerricStore.Error{raw: %{error_code: "native_only"}}} =
+               FerricStore.Flow.complete_and_claim(client, [@job], "emails",
+                 worker: "w1",
+                 fallback: false
+               )
+
+      refute_received {:http_command, _any}
+    end
+  end
+
   defp start_client(startup, fused_reply) do
     {:ok, port_holder} = Agent.start_link(fn -> nil end)
 

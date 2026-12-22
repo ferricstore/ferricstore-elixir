@@ -22,7 +22,8 @@ defmodule FerricStore.Architecture.HTTPIntegrationReleaseContractTest do
           "sdk-http-denied",
           "ACL authorization probe unexpectedly allowed SET",
           "unauthenticated HTTP request returned",
-          "client_integration_test.exs"
+          "client_integration_test.exs",
+          "worker_integration_test.exs"
         ] do
       assert runner =~ required
     end

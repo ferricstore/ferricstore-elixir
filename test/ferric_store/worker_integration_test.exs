@@ -10,7 +10,7 @@ defmodule FerricStore.WorkerIntegrationTest do
   @url System.get_env("FERRICSTORE_TEST_URL", "ferric://127.0.0.1:6388")
 
   setup do
-    {:ok, client} = FerricStore.start_link(url: @url)
+    {:ok, client} = FerricStore.start_link([url: @url] ++ http_credentials())
     on_exit(fn -> FerricStore.close(client) end)
 
     {:ok,
@@ -121,5 +121,14 @@ defmodule FerricStore.WorkerIntegrationTest do
 
     moving = "#{type}-moving"
     assert_receive {:reached_b, ^moving}, 5_000
+  end
+
+  defp http_credentials do
+    if String.starts_with?(@url, ["http://", "https://"]),
+      do: [
+        username: System.fetch_env!("FERRICSTORE_USERNAME"),
+        password: System.fetch_env!("FERRICSTORE_PASSWORD")
+      ],
+      else: []
   end
 end

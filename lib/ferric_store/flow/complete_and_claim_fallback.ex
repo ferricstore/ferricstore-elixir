@@ -2,6 +2,7 @@ defmodule FerricStore.Flow.CompleteAndClaimFallback do
   @moduledoc false
 
   alias FerricStore.Flow
+  alias FerricStore.HTTP.Error, as: HTTPError
   alias FerricStore.Protocol.FlowCompleteClaimPipeline
 
   @complete_opts [:now_ms, :independent, :return_ok_on_success, :timeout, :call_timeout, :lane_id]
@@ -27,12 +28,24 @@ defmodule FerricStore.Flow.CompleteAndClaimFallback do
   @spec maybe_fallback(term(), pid(), list(), binary(), keyword()) ::
           {:fallback, map()} | :no_fallback
   def maybe_fallback(reason, client, jobs, type, opts) do
-    if Keyword.get(opts, :fallback, true) and FlowCompleteClaimPipeline.unsupported_error?(reason) do
+    if Keyword.get(opts, :fallback, true) and unsupported?(reason) do
       {:fallback, run(client, jobs, type, opts)}
     else
       :no_fallback
     end
   end
+
+  # Whether the fused request was refused before anything was sent: by a
+  # connection whose server cannot run it, or by the HTTP transport, which has
+  # no form for its compact frame.
+  @spec unsupported?(term()) :: boolean()
+  def unsupported?(%HTTPError{
+        reason: {:http_native_only, :custom_payload},
+        delivery: :not_sent
+      }),
+      do: true
+
+  def unsupported?(reason), do: FlowCompleteClaimPipeline.unsupported_error?(reason)
 
   defp run(client, jobs, type, opts) do
     completed =

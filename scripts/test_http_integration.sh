@@ -74,5 +74,5 @@ authenticated="$(curl --silent --show-error --output /dev/null --write-out '%{ht
 }
 
 for http2 in false true; do
-  env FERRICSTORE_INTEGRATION=1 FERRICSTORE_TEST_URL="https://127.0.0.1:$port" FERRICSTORE_USERNAME="$username" FERRICSTORE_PASSWORD="$password" FERRICSTORE_CA_FILE="$tls_dir/ca.pem" FERRICSTORE_HTTP2="$http2" MIX_ENV=test mix test --include integration test/ferric_store/client_integration_test.exs
+  env FERRICSTORE_INTEGRATION=1 FERRICSTORE_TEST_URL="https://127.0.0.1:$port" FERRICSTORE_USERNAME="$username" FERRICSTORE_PASSWORD="$password" FERRICSTORE_CA_FILE="$tls_dir/ca.pem" FERRICSTORE_HTTP2="$http2" MIX_ENV=test mix test --include integration test/ferric_store/client_integration_test.exs test/ferric_store/worker_integration_test.exs
 done

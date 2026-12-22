@@ -5,13 +5,14 @@ defmodule FerricStore.Queue.Worker do
   Pull mode claims with `FerricStore.Queue.claim/2` and completes the jobs the
   handler finished before its next claim. With compact claims
   (`claim_opts: [payload: false, include_record: false]`) it completes and
-  claims in one `FLOW.COMPLETE_AND_CLAIM` round trip. Completions that fail as
-  a whole are retried on the next poll.
+  claims in one `FLOW.COMPLETE_AND_CLAIM` round trip where the native protocol
+  and the server allow it. Completions that fail as a whole are retried on the
+  next poll.
 
   Push mode (`FerricStore.Flow.PushSubscription`) delivers compact jobs only,
   so it needs compact claims. `mode: :auto` uses push when `:target` is set,
-  claims are compact and the server supports push, and pull otherwise. When
-  the server ends the subscription the worker stops with
+  claims are compact and the server supports push, and pull otherwise, as over
+  HTTP. When the server ends the subscription the worker stops with
   `{:push_closed, reason}`, so its supervisor can restart it.
   """
 
@@ -130,11 +131,10 @@ defmodule FerricStore.Queue.Worker do
       {:ok, sub} ->
         {:ok, spawn_push_receiver(%{state | mode: :push, subscription: sub})}
 
-      {:error, :flow_push_unsupported} when state.mode == :auto ->
-        start_pull(%{state | mode: :pull})
-
       {:error, reason} ->
-        {:error, reason}
+        if state.mode == :auto and WorkerPull.push_unavailable?(reason),
+          do: start_pull(%{state | mode: :pull}),
+          else: {:error, reason}
     end
   end
 
