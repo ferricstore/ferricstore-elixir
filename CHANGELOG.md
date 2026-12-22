@@ -13,6 +13,10 @@
   returning an error. `fallback: false` keeps the error.
 - A queue worker with `mode: :auto` and an `http://` or `https://` `:target`
   now pulls. Before, it did not start, with `{:invalid_url_scheme, "https"}`.
+- Tested with `mint` 1.12.1, which fixes five advisories in the HTTP client
+  library under the SDK's HTTP transport, one of them critical
+  (CVE-2026-144982). Applications resolve their own version: run
+  `mix deps.update mint`.
 
 ## 0.19.0 - 2026-12-11
 
