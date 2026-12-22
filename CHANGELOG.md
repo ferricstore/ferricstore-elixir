@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.19.1 - 2026-12-22
+
+- Fixed `FerricStore.Queue.Worker` with compact claims
+  (`claim_opts: [payload: false, include_record: false]`) over HTTP: it stopped
+  after its first batch, whose jobs were handled but never completed. The
+  worker completed and claimed in one `FLOW.COMPLETE_AND_CLAIM`, which the HTTP
+  transport has no form for, and retried it without end. It now runs the two
+  commands apart there, and on native servers without the combined command.
+- `Flow.complete_and_claim/4`, and its `Queue` and `Workflow` forms, now fall
+  back to `Flow.complete_many/3` then `Flow.claim_due/3` over HTTP instead of
+  returning an error. `fallback: false` keeps the error.
+- A queue worker with `mode: :auto` and an `http://` or `https://` `:target`
+  now pulls. Before, it did not start, with `{:invalid_url_scheme, "https"}`.
+
 ## 0.19.0 - 2026-12-11
 
 - Native `HELLO` now requests `flow_claim_jobs_v1`, `flow_query_result_v1`,
