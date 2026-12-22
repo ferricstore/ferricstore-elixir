@@ -7,7 +7,7 @@ defmodule FerricStore.Queue do
   alias FerricStore.Flow
   alias FerricStore.Flow.ConsumerConfig
   alias FerricStore.Flow.Options
-  alias FerricStore.Queue.BatchRunner
+  alias FerricStore.Queue.{BatchRunner, WorkerJobs}
   alias FerricStore.Result
   alias FerricStore.Types
 
@@ -147,7 +147,10 @@ defmodule FerricStore.Queue do
         fail(queue, job, Keyword.put(terminal_opts, :error, reason))
 
       {:ok, result} ->
-        complete(queue, job, Keyword.put(terminal_opts, :result, result))
+        case WorkerJobs.release_opts(result) do
+          {:ok, opts} -> release(queue, job, Keyword.merge(terminal_opts, opts))
+          :error -> complete(queue, job, Keyword.put(terminal_opts, :result, result))
+        end
     end
   end
 

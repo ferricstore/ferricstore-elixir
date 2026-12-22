@@ -23,7 +23,7 @@ defmodule FerricStore.Flow.ReleaseTest do
 
           %{opcode: @release_many, payload: %{"independent" => true, "items" => items}} ->
             for {_item, index} <- Enum.with_index(items),
-                do: if(index == 0, do: "OK", else: ["error", "ERR stale flow lease"])
+                do: if(index == 0, do: "ok", else: ["error", "ERR stale flow lease"])
 
           _other ->
             "OK"

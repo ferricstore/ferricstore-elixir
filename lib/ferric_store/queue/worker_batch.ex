@@ -1,0 +1,184 @@
+defmodule FerricStore.Queue.WorkerBatch do
+  @moduledoc false
+
+  # Runs one claimed batch for a worker, at most `concurrency` handlers at a
+  # time, each in a process of its own, and answers a drain that comes
+  # meanwhile.
+  #
+  # The worker's process decides who settles a job. A handler that returned
+  # asks before it settles its job, so at a drain's deadline a job is either
+  # settled by its handler or released, never both.
+
+  alias FerricStore.Queue.WorkerDrain
+
+  # What a handler that traps exits has to clean up in, as under a supervisor.
+  @shutdown_ms 5_000
+
+  @typedoc """
+  - `handle` runs the handler in the job's process.
+  - `settle`, if any, settles the job there with what `handle` returned.
+  - `exit` gives the result of a job whose process died.
+  - `take_back` ends the worker's subscription, if it has one, and returns the
+    jobs it was sent but did not start.
+  """
+  @type plan :: %{
+          client: pid(),
+          concurrency: pos_integer(),
+          handle: (map() -> term()),
+          settle: (map(), term() -> term()) | nil,
+          exit: (map(), term() -> term()),
+          take_back: (-> [map()])
+        }
+
+  @spec concurrency(keyword()) :: {:ok, pos_integer()} | {:error, term()}
+  def concurrency(opts) do
+    case Keyword.get(opts, :concurrency, 1) do
+      value when is_integer(value) and value > 0 -> {:ok, value}
+      value -> {:error, {:invalid_option, :concurrency, value}}
+    end
+  end
+
+  @doc "Runs `jobs` and returns the results in their order, and the drain that came, if any."
+  @spec run([map()], plan()) :: {[term()], WorkerDrain.t() | nil}
+  def run(jobs, plan) do
+    {:ok, supervisor} = Task.Supervisor.start_link()
+
+    try do
+      state =
+        loop(%{
+          plan: plan,
+          supervisor: supervisor,
+          waiting: Enum.with_index(jobs),
+          running: %{},
+          results: [],
+          drain: nil,
+          expired: false
+        })
+
+      {state.results |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1)), state.drain}
+    after
+      Supervisor.stop(supervisor)
+    end
+  end
+
+  @doc "Drains a worker that runs no batch."
+  @spec drain_idle(WorkerDrain.t(), plan()) :: WorkerDrain.t()
+  def drain_idle(drain, plan), do: WorkerDrain.hand_back(drain, plan.client, plan.take_back.())
+
+  defp loop(state) do
+    case state |> accept_drain() |> start_waiting() do
+      %{waiting: [], running: running} = state when map_size(running) == 0 -> state
+      state -> state |> await() |> loop()
+    end
+  end
+
+  defp accept_drain(%{drain: nil} = state) do
+    case WorkerDrain.pending() do
+      nil -> state
+      drain -> begin_drain(state, drain)
+    end
+  end
+
+  defp accept_drain(state), do: state
+
+  # The subscription ends first: its credits would bring released jobs back.
+  defp begin_drain(%{plan: plan} = state, drain) do
+    taken = plan.take_back.()
+    waiting = Enum.map(state.waiting, &elem(&1, 0))
+    %{state | waiting: [], drain: WorkerDrain.hand_back(drain, plan.client, waiting ++ taken)}
+  end
+
+  defp start_waiting(%{waiting: [{job, index} | waiting], running: running, plan: plan} = state)
+       when map_size(running) < plan.concurrency do
+    worker = self()
+    task = Task.Supervisor.async_nolink(state.supervisor, fn -> work(plan, worker, job) end)
+    started = %{pid: task.pid, job: job, index: index, settling: false}
+    start_waiting(%{state | waiting: waiting, running: Map.put(running, task.ref, started)})
+  end
+
+  defp start_waiting(state), do: state
+
+  defp work(%{settle: nil} = plan, _worker, job), do: plan.handle.(job)
+
+  defp work(plan, worker, job) do
+    outcome = plan.handle.(job)
+    send(worker, {:ferricstore_job_handled, self()})
+
+    receive do
+      {:ferricstore_settle_job, ^worker} -> plan.settle.(job, outcome)
+      {:EXIT, ^worker, reason} -> exit(reason)
+    end
+  end
+
+  defp await(%{running: running} = state) do
+    receive do
+      {:ferricstore_worker_drain, request} when is_nil(state.drain) ->
+        begin_drain(state, WorkerDrain.accept(request))
+
+      {:ferricstore_job_handled, pid} ->
+        let_settle(state, pid)
+
+      {ref, result} when is_map_key(running, ref) ->
+        Process.demonitor(ref, [:flush])
+        finish(state, ref, fn _job -> result end)
+
+      {:DOWN, ref, :process, _pid, reason} when is_map_key(running, ref) ->
+        finish(state, ref, &state.plan.exit.(&1, reason))
+    after
+      wait_ms(state) -> expire(state)
+    end
+  end
+
+  defp wait_ms(%{drain: nil}), do: :infinity
+  defp wait_ms(%{expired: true}), do: :infinity
+  defp wait_ms(%{drain: drain}), do: WorkerDrain.remaining_ms(drain)
+
+  defp let_settle(state, pid) do
+    case Enum.find(state.running, fn {_ref, started} -> started.pid == pid end) do
+      {ref, _started} ->
+        send(pid, {:ferricstore_settle_job, self()})
+        put_in(state.running[ref].settling, true)
+
+      nil ->
+        state
+    end
+  end
+
+  defp finish(state, ref, result) do
+    {%{job: job, index: index}, running} = Map.pop!(state.running, ref)
+    %{state | running: running, results: [{index, result.(job)} | state.results]}
+  end
+
+  # The deadline: handlers that still run are stopped, then their jobs are
+  # released. Jobs being settled are let finish.
+  defp expire(state) do
+    {settling, stuck} = Map.split_with(state.running, fn {_ref, job} -> job.settling end)
+    stop_handlers(stuck)
+    jobs = stuck |> Map.values() |> Enum.sort_by(& &1.index) |> Enum.map(& &1.job)
+    drain = WorkerDrain.hand_back(state.drain, state.plan.client, jobs)
+    drain = %{drain | timed_out: jobs != []}
+    %{state | running: settling, drain: drain, expired: true}
+  end
+
+  defp stop_handlers(stuck) do
+    Enum.each(stuck, fn {_ref, %{pid: pid}} -> Process.exit(pid, :shutdown) end)
+    deadline = System.monotonic_time(:millisecond) + @shutdown_ms
+
+    Enum.each(stuck, fn {ref, %{pid: pid}} ->
+      receive do
+        {:DOWN, ^ref, :process, _pid, _reason} -> :ok
+        {:ferricstore_job_handled, ^pid} -> kill(ref, pid)
+      after
+        max(deadline - System.monotonic_time(:millisecond), 0) -> kill(ref, pid)
+      end
+    end)
+  end
+
+  defp kill(ref, pid) do
+    Process.exit(pid, :kill)
+
+    receive do
+      {:DOWN, ^ref, :process, _pid, _reason} -> :ok
+    end
+  end
+end

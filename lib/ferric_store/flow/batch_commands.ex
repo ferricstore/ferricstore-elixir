@@ -41,13 +41,19 @@ defmodule FerricStore.Flow.BatchCommands do
       case Payload.release_many_payload(jobs, opts, RequestContext.budget(context)) do
         {:ok, payload} ->
           opcode = Protocol.opcode(:flow_release_many)
-          RequestRuntime.request(client, opcode, payload, opts, context)
+          client |> RequestRuntime.request(opcode, payload, opts, context) |> release_answers()
 
         {:error, _reason} = error ->
           Result.unwrap(error)
       end
     end)
   end
+
+  # The server says "ok" for a job when another one of its batch is refused.
+  defp release_answers(answers) when is_list(answers),
+    do: Enum.map(answers, &if(&1 == "ok", do: "OK", else: &1))
+
+  defp release_answers(answer), do: answer
 
   defp request(client, operation, opcode, items, opts, payload_builder, encoder) do
     CommandRuntime.with_options(operation, opts, fn opts, context ->

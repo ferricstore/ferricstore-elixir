@@ -11,7 +11,7 @@ defmodule FerricStore.Flow.PushSubscription do
   use GenServer
 
   alias FerricStore.Codec.Raw
-  alias FerricStore.Flow.{ArgumentValidator, PushConnection, PushOptions}
+  alias FerricStore.Flow.{ArgumentValidator, PushConnection, PushDelivery, PushOptions}
   alias FerricStore.Protocol.FlowPushCodec
   alias FerricStore.SDK.Native.Connection
 
@@ -56,6 +56,14 @@ defmodule FerricStore.Flow.PushSubscription do
     GenServer.call(subscription, {:close, timeout}, PushOptions.call_timeout(timeout))
   catch
     :exit, _reason -> :ok
+  end
+
+  @doc "Closes the subscription and returns the jobs that were pushed but never received, for `FerricStore.Flow.release_many/3`."
+  @spec drain(pid(), timeout()) :: [map()]
+  def drain(subscription, timeout \\ @default_timeout) when is_pid(subscription) do
+    GenServer.call(subscription, {:drain, timeout}, PushOptions.call_timeout(timeout))
+  catch
+    :exit, _reason -> []
   end
 
   @spec stream(pid(), keyword()) :: Enumerable.t()
@@ -108,12 +116,7 @@ defmodule FerricStore.Flow.PushSubscription do
         {:reply, {:error, :timeout}, state}
 
       {:empty, _queue} ->
-        token = make_ref()
-
-        timer =
-          if timeout != :infinity, do: Process.send_after(self(), {:recv_timeout, token}, timeout)
-
-        {:noreply, %{state | waiters: state.waiters ++ [{token, from, timer}]}}
+        {:noreply, PushDelivery.wait(state, from, timeout)}
     end
   end
 
@@ -134,14 +137,19 @@ defmodule FerricStore.Flow.PushSubscription do
   def handle_call({:close, timeout}, _from, state),
     do: {:stop, :normal, :ok, shutdown_connection(state, timeout)}
 
+  def handle_call({:drain, timeout}, _from, state) do
+    ended = shutdown_connection(state, timeout)
+    {:stop, :normal, PushDelivery.undelivered(ended, state.conn), ended}
+  end
+
   @impl true
   def handle_info(
         {:ferricstore_server_frame, conn, @push_batch_opcode, {:jobs, sub_id, rows}},
         %{conn: conn, subscription_id: sub_id} = state
       ) do
     case PushOptions.decode_rows(rows, state.codec) do
-      {:error, error} -> {:noreply, fail_subscription(state, error)}
-      jobs when is_list(jobs) -> {:noreply, deliver_batch(state, jobs)}
+      {:error, error} -> {:noreply, PushDelivery.fail(state, error)}
+      jobs when is_list(jobs) -> {:noreply, PushDelivery.deliver(state, jobs)}
     end
   end
 
@@ -150,49 +158,24 @@ defmodule FerricStore.Flow.PushSubscription do
          {:terminated, sub_id, status, message}},
         %{conn: conn, subscription_id: sub_id} = state
       ) do
-    {:noreply, fail_subscription(state, PushOptions.termination_error(status, message))}
+    {:noreply, PushDelivery.fail(state, PushOptions.termination_error(status, message))}
   end
 
-  def handle_info({:recv_timeout, token}, state) do
-    case Enum.split_with(state.waiters, &(elem(&1, 0) == token)) do
-      {[{^token, from, _timer}], waiters} ->
-        GenServer.reply(from, {:error, :timeout})
-        {:noreply, %{state | waiters: waiters}}
-
-      _other ->
-        {:noreply, state}
-    end
-  end
+  def handle_info({:recv_timeout, token}, state),
+    do: {:noreply, PushDelivery.expire(state, token)}
 
   def handle_info({:DOWN, ref, :process, conn, reason}, %{conn: conn, conn_ref: ref} = state),
-    do: {:noreply, fail_subscription(state, state.terminal_error || {:connection_closed, reason})}
+    do: {:noreply, PushDelivery.fail(state, state.terminal_error || {:connection_closed, reason})}
 
   def handle_info(_message, state), do: {:noreply, state}
 
   @impl true
   def terminate(_reason, state), do: PushConnection.teardown(state, 1_000)
 
-  defp deliver_batch(%{waiters: [{_token, from, timer} | rest]} = state, jobs) do
-    if timer, do: Process.cancel_timer(timer)
-    GenServer.reply(from, {:ok, jobs})
-    %{state | waiters: rest}
-  end
-
-  defp deliver_batch(state, jobs), do: %{state | queue: :queue.in(jobs, state.queue)}
-
-  defp fail_subscription(state, error) do
-    Enum.each(state.waiters, fn {_t, from, timer} ->
-      if timer, do: Process.cancel_timer(timer)
-      GenServer.reply(from, {:error, error})
-    end)
-
-    %{state | closed: true, terminal_error: state.terminal_error || error, waiters: []}
-  end
-
   defp shutdown_connection(%{closed: true, conn: nil} = state, _timeout), do: state
 
   defp shutdown_connection(state, timeout) do
     PushConnection.teardown(state, timeout)
-    fail_subscription(%{state | conn: nil, conn_ref: nil}, :closed)
+    PushDelivery.fail(%{state | conn: nil, conn_ref: nil}, :closed)
   end
 end

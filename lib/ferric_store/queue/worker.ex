@@ -14,13 +14,17 @@ defmodule FerricStore.Queue.Worker do
   claims are compact and the server supports push, and pull otherwise, as over
   HTTP. When the server ends the subscription the worker stops with
   `{:push_closed, reason}`, so its supervisor can restart it.
+
+  A handler that returns `{:error, reason}` or raises fails its job.
+  `{:release, opts}`, with the options of `FerricStore.Queue.release/3`, hands
+  the job back with no attempt spent. Any other answer completes it.
   """
 
   use GenServer
 
-  alias FerricStore.{FailureFormatter, Queue}
   alias FerricStore.Flow.PushSubscription
-  alias FerricStore.Queue.{BatchRunner, WorkerPull}
+  alias FerricStore.Queue
+  alias FerricStore.Queue.{WorkerBatch, WorkerDrain, WorkerJobs, WorkerPull, WorkerPush}
 
   @default_batch_size 16
   @default_poll_interval 50
@@ -38,6 +42,7 @@ defmodule FerricStore.Queue.Worker do
     :poll_interval,
     :claim_opts,
     :complete_opts,
+    drained: false,
     pending_complete: []
   ]
 
@@ -51,44 +56,80 @@ defmodule FerricStore.Queue.Worker do
     :exit, _reason -> :ok
   end
 
+  @doc """
+  Stops the worker's claims and hands back the jobs it does not finish, so
+  another worker has them at once. Call it before the node goes down.
+
+  Jobs whose handler has not started are released at once, with no attempt
+  spent. Running handlers go on for `:timeout` milliseconds (default 25,000, or
+  `:infinity`) from the call; then they are stopped and their jobs released. A
+  handler that traps exits gets a `:shutdown` first and up to five seconds. The
+  jobs' history says `:reason` (1 to 64 bytes, default `"drain"`).
+
+  Returns how many jobs were released and whether handlers were stopped. A job
+  whose lease ran out is not counted. An `{:error, reason}` comes after all the
+  rest is done; the jobs it is about wait for their lease to end, as every job
+  does on a server before ferricstore2 0.2.11, which has no release.
+
+  In push mode a batch that the server is still claiming when the drain ends
+  the subscription is not sent, so its jobs wait for their lease too.
+
+  The worker stays alive and idle, since its supervisor would restart it to
+  claim again. Drain from `c:Application.prep_stop/1`, or before you terminate
+  the child.
+  """
+  @spec drain(pid(), keyword()) ::
+          {:ok, %{released: non_neg_integer(), timed_out: boolean()}} | {:error, term()}
+  def drain(worker, opts \\ []) when is_pid(worker) and is_list(opts),
+    do: WorkerDrain.request(worker, opts)
+
   @impl true
   def init(opts) do
     with {:ok, %Queue{} = queue} <- require_queue(Keyword.get(opts, :queue)),
-         {:ok, handler} <- require_handler(Keyword.get(opts, :handler)) do
+         {:ok, handler} <- require_handler(Keyword.get(opts, :handler)),
+         {:ok, concurrency} <- WorkerBatch.concurrency(opts) do
       state = %__MODULE__{
         queue: queue,
         handler: handler,
         target: Keyword.get(opts, :target),
         mode: Keyword.get(opts, :mode, :auto),
-        concurrency: Keyword.get(opts, :concurrency, 1),
+        concurrency: concurrency,
         batch_size: Keyword.get(opts, :batch_size, @default_batch_size),
         poll_interval: Keyword.get(opts, :poll_interval, @default_poll_interval),
         claim_opts: Keyword.get(opts, :claim_opts, []),
         complete_opts: Keyword.get(opts, :complete_opts, return_ok_on_success: true)
       }
 
-      start_loop(state, Keyword.get(opts, :initial_credits, @default_initial_credits))
+      WorkerPush.start(state, Keyword.get(opts, :initial_credits, @default_initial_credits))
     end
   end
 
   @impl true
-  def handle_info(:poll, %{mode: :pull} = state) do
-    {pending, delay} =
-      case WorkerPull.run(state) do
-        {:claimed, jobs} -> {execute_and_collect_ok(state, jobs), 0}
-        :idle -> {[], state.poll_interval}
-        {:retry, pending} -> {pending, state.poll_interval}
-      end
+  def handle_info({:ferricstore_worker_drain, request}, state),
+    do: {:noreply, drain_idle(state, WorkerDrain.accept(request))}
 
-    Process.send_after(self(), :poll, delay)
-    {:noreply, %{state | pending_complete: pending}}
+  def handle_info(_message, %{drained: true} = state), do: {:noreply, state}
+
+  def handle_info(:poll, state) do
+    # A drain that waits behind this message must not see one more claim.
+    case WorkerDrain.pending() do
+      nil -> {:noreply, poll(state)}
+      drain -> {:noreply, drain_idle(state, drain)}
+    end
   end
 
   def handle_info({:push_batch, jobs}, %{subscription: sub} = state) when is_pid(sub) do
-    completed = execute_and_collect_ok(state, jobs)
-    if completed != [], do: _ = Queue.complete_many(state.queue, completed, state.complete_opts)
-    _ = PushSubscription.grant_credits(sub, length(jobs), no_reply: true)
-    {:noreply, spawn_push_receiver(state)}
+    case WorkerJobs.run(%{state | receiver_task: nil}, jobs) do
+      {completed, nil} ->
+        if completed != [],
+          do: _ = Queue.complete_many(state.queue, completed, state.complete_opts)
+
+        _ = PushSubscription.grant_credits(sub, length(jobs), no_reply: true)
+        {:noreply, %{state | receiver_task: WorkerPush.receive_next(sub)}}
+
+      {completed, drain} ->
+        {:noreply, finish_drain(state, drain, completed)}
+    end
   end
 
   def handle_info({:push_closed, reason}, state),
@@ -106,89 +147,31 @@ defmodule FerricStore.Queue.Worker do
     :ok
   end
 
-  defp start_loop(%{mode: :pull} = state, _credits), do: start_pull(state)
+  defp poll(state) do
+    {{pending, drain}, delay} =
+      case WorkerPull.run(state) do
+        {:claimed, jobs} -> {WorkerJobs.run(state, jobs), 0}
+        :idle -> {{[], nil}, state.poll_interval}
+        {:retry, pending} -> {{pending, nil}, state.poll_interval}
+      end
 
-  defp start_loop(%{target: nil, mode: :auto} = state, _credits),
-    do: start_pull(%{state | mode: :pull})
-
-  defp start_loop(%{target: nil, mode: :push}, _credits), do: {:error, {:missing_option, :target}}
-
-  defp start_loop(state, initial_credits) do
-    cond do
-      WorkerPull.compact_claims?(state.claim_opts) -> start_push(state, initial_credits)
-      state.mode == :auto -> start_pull(%{state | mode: :pull})
-      true -> {:error, {:invalid_option, :claim_opts, :push_needs_compact_claims}}
+    if drain do
+      finish_drain(state, drain, pending)
+    else
+      Process.send_after(self(), :poll, delay)
+      %{state | pending_complete: pending}
     end
   end
 
-  defp start_push(state, initial_credits) do
-    sub_opts =
-      state.claim_opts
-      |> Keyword.put_new(:initial_credits, initial_credits)
-      |> Keyword.put_new(:max_batch, state.batch_size)
+  defp drain_idle(state, drain),
+    do: finish_drain(state, WorkerJobs.drain_idle(state, drain), state.pending_complete)
 
-    case Queue.open_push_subscription(state.queue, state.target, sub_opts) do
-      {:ok, sub} ->
-        {:ok, spawn_push_receiver(%{state | mode: :push, subscription: sub})}
+  defp finish_drain(state, drain, completed) do
+    {drain, pending} = WorkerJobs.complete_drained(state, drain, completed)
+    WorkerDrain.reply(drain)
 
-      {:error, reason} ->
-        if state.mode == :auto and WorkerPull.push_unavailable?(reason),
-          do: start_pull(%{state | mode: :pull}),
-          else: {:error, reason}
-    end
-  end
-
-  defp start_pull(state) do
-    send(self(), :poll)
-    {:ok, state}
-  end
-
-  defp spawn_push_receiver(%{subscription: sub} = state) do
-    worker = self()
-
-    {:ok, task} =
-      Task.start(fn ->
-        msg =
-          case PushSubscription.recv(sub, :infinity) do
-            {:ok, jobs} -> {:push_batch, jobs}
-            {:error, reason} -> {:push_closed, reason}
-          end
-
-        send(worker, msg)
-      end)
-
-    %{state | receiver_task: task}
-  end
-
-  defp execute_and_collect_ok(state, jobs) do
-    jobs
-    |> BatchRunner.map(
-      &run_handler(state, &1),
-      &{:fail, &1, "handler exit: #{inspect(&2)}"},
-      state.concurrency
-    )
-    |> Enum.flat_map(fn
-      {:ok, job} -> [job_tuple(job)]
-      {:fail, job, reason} -> tap([], fn _ -> Queue.fail(state.queue, job, error: reason) end)
-    end)
-  end
-
-  defp run_handler(state, job) do
-    case state.handler.(job) do
-      {:error, reason} -> {:fail, job, FailureFormatter.inspect_term(reason)}
-      _ok -> {:ok, job}
-    end
-  rescue
-    e -> {:fail, job, "handler exception: " <> FailureFormatter.exception_message(e, "error")}
-  catch
-    k, r -> {:fail, job, "handler #{k}: " <> FailureFormatter.inspect_term(r)}
-  end
-
-  defp job_tuple(%{"id" => id, "lease_token" => lease, "fencing_token" => fencing} = job) do
-    case Map.get(job, "partition_key") do
-      pk when is_binary(pk) and pk != "" -> {id, pk, lease, fencing}
-      _nil -> {id, lease, fencing}
-    end
+    ended = %{state | subscription: nil, receiver_task: nil}
+    %{ended | drained: true, pending_complete: pending}
   end
 
   defp require_queue(%Queue{} = queue), do: {:ok, queue}

@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- Release (ferricstore2 0.2.11 or newer): `Flow.release/3`, `Queue.release/3`,
+  `Workflow.release/3`, `Flow.release_many/3` and `Queue.release_many/3` hand
+  claimed Flows back with no attempt spent, due at once or at `:run_at_ms`, with
+  an optional `:reason` for the history. Handlers of `Queue.run_once/3`,
+  `Queue.Worker` and `Workflow.Worker` may return `{:release, opts}`; before, a
+  queue handler's `{:release, keyword_list}` completed its job with that as the
+  result. `Flow.policy_set/3` takes `max_releases`, and `FLOW.GET` records count
+  `"releases"`. Native opcodes 0x0261 and 0x0262.
+- `Queue.Worker.drain/2` and `Workflow.Worker.drain/2` stop a worker's claims,
+  release the jobs that have not started, let running handlers finish until
+  `:timeout` (25 seconds) and then stop them and release their jobs.
+- `Flow.PushSubscription.drain/2` ends a subscription and returns the jobs nobody
+  received.
+- The workers refuse a `:concurrency` that is not a positive integer when they
+  start, with `{:invalid_option, :concurrency, value}`. Before, they started and
+  crashed on their first batch.
+
 ## 0.19.1 - 2026-12-22
 
 - Fixed `FerricStore.Queue.Worker` with compact claims

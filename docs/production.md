@@ -83,6 +83,32 @@ Worker services should stop claiming new jobs before shutdown and allow current
 handlers to finish. If a worker is killed, leases eventually expire and work can
 be reclaimed.
 
+With ferricstore2 0.2.11 or newer, `drain/2` of `FerricStore.Queue.Worker` and
+`FerricStore.Workflow.Worker` finishes what it can and hands the rest back at
+once, with no attempt spent. Drain before the supervision tree stops:
+
+```elixir
+def prep_stop(state) do
+  MyApp.Workers
+  |> Supervisor.which_children()
+  |> Enum.map(fn {_id, worker, _type, [module]} ->
+    Task.async(fn -> module.drain(worker, timeout: 25_000, reason: "deploy") end)
+  end)
+  |> Task.await_many(40_000)
+
+  state
+end
+```
+
+- Jobs whose handler has not started are released right away. Running handlers
+  go on until `:timeout`, then they are stopped and their jobs released. Give
+  the platform's own stop timeout a little more than that.
+- The result, `{:ok, %{released: n, timed_out: handlers_stopped?}}`, counts what
+  another worker can claim now.
+- A drained worker stays alive and idle until its supervisor stops it.
+- A Flow released more than 100 times without moving on is treated as a retry.
+  Set `max_releases` with `FerricStore.Flow.policy_set/3` to change that.
+
 ## Observability
 
 Track at least:

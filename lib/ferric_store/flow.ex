@@ -36,7 +36,7 @@ defmodule FerricStore.Flow do
   def create_many(client, items, opts), do: BatchCommands.create_many(client, items, opts)
   def complete_many(client, jobs, opts \\ []), do: BatchCommands.complete_many(client, jobs, opts)
 
-  @doc "Releases claimed Flows, given as in `complete_many/3`. With `independent: true` one that is refused stops no other, and each has its answer: `\"OK\"` or `[\"error\", message]`."
+  @doc "Releases claimed Flows, given as in `complete_many/3`. With `independent: true` one that is refused stops no other, and the answer has an entry for each Flow."
   def release_many(client, jobs, opts \\ []), do: BatchCommands.release_many(client, jobs, opts)
 
   def complete_and_claim(client, jobs, type, opts),

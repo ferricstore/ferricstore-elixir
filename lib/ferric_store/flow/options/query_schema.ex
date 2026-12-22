@@ -69,8 +69,7 @@ defmodule FerricStore.Flow.Options.QuerySchema do
          :retry,
          :retention,
          :states
-       ] ++
-         @transport},
+       ] ++ @transport},
     policy_get: {[], [:state | @transport]},
     search:
       {[:type],

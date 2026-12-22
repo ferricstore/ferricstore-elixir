@@ -222,8 +222,9 @@ end)
 ```
 
 `run_once/3` claims due work and completes or fails the job based on the handler
-result. For a long-running worker, call it from a supervised process with your
-own shutdown and concurrency policy.
+result. For a long-running worker, supervise `FerricStore.Queue.Worker`, and
+`drain/2` it before a deploy: it finishes what it can and
+[hands the rest back](docs/production.md#graceful-shutdown).
 
 ### 6. Create a workflow/state machine
 
