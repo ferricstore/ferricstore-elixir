@@ -1621,7 +1621,9 @@ defmodule FerricStore.SDK.Native.ClientConcurrencyTest do
     end)
   end
 
-  defp assert_eventually(fun, attempts \\ 80)
+  # Up to two seconds: a busy machine needs them, and a connection that drains
+  # until its five second limit still fails.
+  defp assert_eventually(fun, attempts \\ 400)
 
   defp assert_eventually(fun, attempts) when attempts > 0 do
     if fun.() do

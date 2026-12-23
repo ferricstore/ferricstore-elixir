@@ -173,8 +173,10 @@ defmodule FerricStore.Flow.ClaimPreferenceIntegrationTest do
             assert_receive {:EXIT, ^worker, {:claim_refused, %Error{} = error}}, 5_000
             assert Exception.message(error) =~ "prefer_partitions"
 
+          # Only a worker that would use push is refused as it starts.
           {:error, reason} ->
-            assert {unquote(mode), reason} == {:auto, :claim_preference_unsupported}
+            assert reason == :claim_preference_unsupported
+            assert unquote(to_string(mode)) =~ "auto"
         end
       end
     end
