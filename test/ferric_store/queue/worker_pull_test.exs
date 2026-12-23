@@ -67,6 +67,8 @@ defmodule FerricStore.Queue.WorkerPullTest do
               end)
 
             %{opcode: @complete_and_claim} = req ->
+              send(test_pid, {:fused, key, req.payload})
+
               Agent.get_and_update(state_agent, fn
                 %{fused: 0} = s ->
                   {fused_reply(req, {:ok_jobs, [{"job-2", "p1", "lease-2", 2}]}), %{s | fused: 1}}
@@ -99,9 +101,7 @@ defmodule FerricStore.Queue.WorkerPullTest do
 
         assert_receive {:handled, ^key, "job-1"}, 2_000
         assert_receive {:handled, ^key, "job-2"}, 2_000
-
-        assert_receive {:native_server_request, %{opcode: @complete_and_claim, payload: payload}},
-                       2_000
+        assert_receive {:fused, ^key, payload}, 2_000
 
         assert String.ends_with?(payload, <<1, byte_size(wire)::32, wire::binary>>)
         :ok = Worker.stop(worker)
