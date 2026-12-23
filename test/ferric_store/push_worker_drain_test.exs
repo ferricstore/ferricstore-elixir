@@ -2,8 +2,8 @@ defmodule FerricStore.PushWorkerDrainTest do
   # `drain/2` of a push worker, against a server whose pushes the test sends.
   use ExUnit.Case, async: true
 
+  alias FerricStore.{Flow, Protocol, Queue}
   alias FerricStore.Flow.PushSubscription
-  alias FerricStore.Queue
   alias FerricStore.Queue.Worker, as: QueueWorker
   alias FerricStore.Test.NativeServer
 
@@ -117,6 +117,45 @@ defmodule FerricStore.PushWorkerDrainTest do
     assert [] == PushSubscription.drain(subscription)
   end
 
+  test "jobs drained from a subscription with run_state and attributes pass directly to release_many",
+       context do
+    queue = Queue.new(context.client, "email")
+
+    {:ok, subscription} =
+      Queue.open_push_subscription(queue, context.url,
+        include_state: true,
+        include_attributes: true
+      )
+
+    assert_receive {:native_server_request, %{opcode: @subscribe, socket: socket}}, 2_000
+    push_with_state_attrs(socket, ["j1", "j2"])
+    Process.sleep(20)
+
+    drained = PushSubscription.drain(subscription)
+
+    assert [
+             %{
+               "id" => "j1",
+               "run_state" => "queued",
+               "attributes" => %{"tier" => "gold"}
+             },
+             %{
+               "id" => "j2",
+               "run_state" => "queued",
+               "attributes" => %{"tier" => "gold"}
+             }
+             | _late
+           ] = drained
+
+    assert is_list(Flow.release_many(context.client, drained, reason: "drain"))
+    assert_receive {:native_server_request, %{opcode: @release_many, payload: payload}}, 2_000
+    assert [["j1", "p", "lease", 1], ["j2", "p", "lease", 1] | _] = payload["items"]
+
+    assert is_list(Queue.release_many(queue, drained, reason: "drain"))
+    assert_receive {:native_server_request, %{opcode: @release_many, payload: payload}}, 2_000
+    assert [["j1", "p", "lease", 1], ["j2", "p", "lease", 1] | _] = payload["items"]
+  end
+
   defp start_worker(context) do
     test = self()
 
@@ -140,7 +179,23 @@ defmodule FerricStore.PushWorkerDrainTest do
         <<byte_size(id)::32, id::binary, 1::32, "p", 5::32, "lease", 1::signed-64>>
       end
 
-    body = <<0::16, 0x8B, 1::64, 0, length(ids)::32, jobs::binary>>
+    send_push_batch(socket, length(ids), jobs)
+  end
+
+  defp push_with_state_attrs(socket, ids) do
+    attrs = Protocol.encode_value(%{"tier" => "gold"})
+
+    jobs =
+      for id <- ids, into: <<>> do
+        <<byte_size(id)::32, id::binary, 1::32, "p", 5::32, "lease", 1::signed-64, 6::32,
+          "queued", attrs::binary>>
+      end
+
+    send_push_batch(socket, length(ids), jobs)
+  end
+
+  defp send_push_batch(socket, count, jobs) do
+    body = <<0::16, 0x8B, 1::64, 0, count::32, jobs::binary>>
 
     :ok =
       :gen_tcp.send(

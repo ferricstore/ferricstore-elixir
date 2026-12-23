@@ -40,6 +40,50 @@ defmodule FerricStore.WorkflowOutcomeTest do
              send_outcome(fn _ -> Process.exit(self(), :kill) end, :fail)
   end
 
+  describe "refreshed lease and fencing tokens supplied by handler" do
+    @refreshed [lease_token: "fresh-lease", fencing_token: 9, partition_key: "p2"]
+
+    for {outcome, command} <- [
+          {{:complete, "done", @refreshed}, :complete},
+          {{:transition, "next", @refreshed}, :transition},
+          {{:retry, [error: "busy"] ++ @refreshed}, :retry},
+          {{:release, [reason: "deploy"] ++ @refreshed}, :release},
+          {{:fail, "broken", @refreshed}, :fail}
+        ] do
+      test "override stale initial claim tokens for #{command}" do
+        sent =
+          send_recorded_outcome(fn _job -> unquote(Macro.escape(outcome)) end, unquote(command))
+
+        assert %{
+                 "id" => "a",
+                 "lease_token" => "fresh-lease",
+                 "fencing_token" => 9,
+                 "partition_key" => "p2"
+               } = sent
+      end
+    end
+  end
+
+  describe "non-keyword outcome options" do
+    for invalid <- [
+          {:release, [:bad]},
+          {:release, ["deploy"]},
+          {:release, "deploy"},
+          {:complete, "done", [:bad]},
+          {:transition, "next", [:bad]},
+          {:advance, "next", [:bad]},
+          {:retry, [:bad]},
+          {:fail, "broken", [:bad]},
+          {:wait_for_children, [], [:bad]}
+        ] do
+      test "falls through to invalid-outcome handling for #{inspect(invalid)}" do
+        expected = "invalid workflow handler outcome: #{inspect(unquote(Macro.escape(invalid)))}"
+        sent = send_outcome(fn _job -> unquote(Macro.escape(invalid)) end, :fail)
+        assert sent["error"] == expected
+      end
+    end
+  end
+
   defp send_outcome(handler, command) do
     {store, client} = FlowStore.start(self(), [{"a", "queued"}])
 
@@ -53,5 +97,34 @@ defmodule FerricStore.WorkflowOutcomeTest do
 
     assert_receive {:flow, ^command, "a"}
     store |> FlowStore.calls(command) |> hd()
+  end
+
+  defp send_recorded_outcome(handler, command) do
+    {store, client} = FlowStore.start(self(), [{"a", "queued"}])
+
+    start_supervised!(
+      Supervisor.child_spec(
+        {WorkflowWorker,
+         workflow: Workflow.new(client, "order"), handlers: %{"queued" => handler}},
+        id: make_ref()
+      )
+    )
+
+    assert_receive {:flow, :claimed, "a"}
+    await_call(store, command)
+  end
+
+  defp await_call(store, command, left \\ 200) do
+    case FlowStore.calls(store, command) do
+      [sent | _rest] ->
+        sent
+
+      [] when left == 0 ->
+        flunk("never recorded #{inspect(command)} call")
+
+      [] ->
+        Process.sleep(5)
+        await_call(store, command, left - 1)
+    end
   end
 end

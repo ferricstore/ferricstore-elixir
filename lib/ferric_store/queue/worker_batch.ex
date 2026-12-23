@@ -22,12 +22,13 @@ defmodule FerricStore.Queue.WorkerBatch do
     jobs it was sent but did not start.
   """
   @type plan :: %{
-          client: pid(),
-          concurrency: pos_integer(),
-          handle: (map() -> term()),
-          settle: (map(), term() -> term()) | nil,
-          exit: (map(), term() -> term()),
-          take_back: (-> [map()])
+          required(:client) => pid(),
+          required(:concurrency) => pos_integer(),
+          required(:handle) => (map() -> term()),
+          required(:settle) => (map(), term() -> term()) | nil,
+          required(:exit) => (map(), term() -> term()),
+          required(:take_back) => (-> [map()]),
+          optional(:supervisor) => pid() | nil
         }
 
   @spec concurrency(keyword()) :: {:ok, pos_integer()} | {:error, term()}
@@ -40,25 +41,33 @@ defmodule FerricStore.Queue.WorkerBatch do
 
   @doc "Runs `jobs` and returns the results in their order, and the drain that came, if any."
   @spec run([map()], plan()) :: {[term()], WorkerDrain.t() | nil}
+  def run(jobs, %{supervisor: supervisor} = plan) when is_pid(supervisor),
+    do: do_run(jobs, plan, supervisor)
+
   def run(jobs, plan) do
     {:ok, supervisor} = Task.Supervisor.start_link()
 
     try do
-      state =
-        loop(%{
-          plan: plan,
-          supervisor: supervisor,
-          waiting: Enum.with_index(jobs),
-          running: %{},
-          results: [],
-          drain: nil,
-          expired: false
-        })
-
-      {state.results |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1)), state.drain}
+      do_run(jobs, plan, supervisor)
     after
       Supervisor.stop(supervisor)
     end
+  end
+
+  defp do_run(jobs, plan, supervisor) do
+    state =
+      loop(%{
+        plan: plan,
+        supervisor: supervisor,
+        waiting: Enum.with_index(jobs),
+        running: %{},
+        pids: %{},
+        results: [],
+        drain: nil,
+        expired: false
+      })
+
+    {state.results |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1)), state.drain}
   end
 
   @doc "Drains a worker that runs no batch."
@@ -93,7 +102,9 @@ defmodule FerricStore.Queue.WorkerBatch do
     worker = self()
     task = Task.Supervisor.async_nolink(state.supervisor, fn -> work(plan, worker, job) end)
     started = %{pid: task.pid, job: job, index: index, settling: false}
-    start_waiting(%{state | waiting: waiting, running: Map.put(running, task.ref, started)})
+    running = Map.put(running, task.ref, started)
+    pids = Map.put(state.pids, task.pid, task.ref)
+    start_waiting(%{state | waiting: waiting, running: running, pids: pids})
   end
 
   defp start_waiting(state), do: state
@@ -134,19 +145,20 @@ defmodule FerricStore.Queue.WorkerBatch do
   defp wait_ms(%{drain: drain}), do: WorkerDrain.remaining_ms(drain)
 
   defp let_settle(state, pid) do
-    case Enum.find(state.running, fn {_ref, started} -> started.pid == pid end) do
-      {ref, _started} ->
+    case Map.fetch(state.pids, pid) do
+      {:ok, ref} ->
         send(pid, {:ferricstore_settle_job, self()})
         put_in(state.running[ref].settling, true)
 
-      nil ->
+      :error ->
         state
     end
   end
 
   defp finish(state, ref, result) do
-    {%{job: job, index: index}, running} = Map.pop!(state.running, ref)
-    %{state | running: running, results: [{index, result.(job)} | state.results]}
+    {%{pid: pid, job: job, index: index}, running} = Map.pop!(state.running, ref)
+    pids = Map.delete(state.pids, pid)
+    %{state | running: running, pids: pids, results: [{index, result.(job)} | state.results]}
   end
 
   # The deadline: handlers that still run are stopped, then their jobs are
@@ -155,9 +167,9 @@ defmodule FerricStore.Queue.WorkerBatch do
     {settling, stuck} = Map.split_with(state.running, fn {_ref, job} -> job.settling end)
     stop_handlers(stuck)
     jobs = stuck |> Map.values() |> Enum.sort_by(& &1.index) |> Enum.map(& &1.job)
-    drain = WorkerDrain.hand_back(state.drain, state.plan.client, jobs)
-    drain = %{drain | timed_out: jobs != []}
-    %{state | running: settling, drain: drain, expired: true}
+    pids = Map.drop(state.pids, Enum.map(stuck, &elem(&1, 1).pid))
+    drain = %{WorkerDrain.hand_back(state.drain, state.plan.client, jobs) | timed_out: jobs != []}
+    %{state | running: settling, pids: pids, drain: drain, expired: true}
   end
 
   defp stop_handlers(stuck) do

@@ -3,7 +3,8 @@ defmodule FerricStore.Flow.ClaimPreferenceTest do
   use ExUnit.Case, async: true
 
   alias FerricStore.{Flow, Protocol, Queue, Workflow}
-  alias FerricStore.Protocol.FlowPushCodec
+  alias FerricStore.Flow.ClaimPreference
+  alias FerricStore.Protocol.{FlowCompleteClaimPipeline, FlowPushCodec}
   alias FerricStore.Queue.Worker, as: QueueWorker
   alias FerricStore.Test.{FlowStore, NativeServer}
   alias FerricStore.Workflow.Worker, as: WorkflowWorker
@@ -52,6 +53,8 @@ defmodule FerricStore.Flow.ClaimPreferenceTest do
              invalid(:prefer_partitions, {:maximum_items, 64})},
             {[prefer_partitions: ["a"], prefer_window_ms: 0],
              invalid(:prefer_window_ms, :expected_positive_exact_integer)},
+            {[prefer_partitions: ["a"], prefer_window_ms: 4_294_967_296],
+             invalid(:prefer_window_ms, {:maximum, 4_294_967_295})},
             {[prefer_window_ms: 5_000], {:missing_flow_options, :claim_due, [:prefer_partitions]}}
           ] do
         opts = [worker: "w", state: "queued"] ++ opts
@@ -65,6 +68,17 @@ defmodule FerricStore.Flow.ClaimPreferenceTest do
       end
 
       assert FlowStore.calls(store, :claim_due) == []
+
+      assert :ok ==
+               ClaimPreference.validate(prefer_partitions: ["a"], prefer_window_ms: 0xFFFF_FFFF)
+
+      missing_partitions_err = %FerricStore.Error{
+        message: "{:missing_flow_options, :claim_due, [:prefer_partitions]}",
+        raw: {:missing_flow_options, :claim_due, [:prefer_partitions]}
+      }
+
+      assert ClaimPreference.refused?(missing_partitions_err, prefer_window_ms: 5_000)
+      refute ClaimPreference.refused?(missing_partitions_err, limit: 1)
     end
 
     test "in its compact form ends with what it prefers" do
@@ -78,6 +92,8 @@ defmodule FerricStore.Flow.ClaimPreferenceTest do
             {%{"prefer_partitions" => []}, 0, ""},
             {%{"prefer_partitions" => ["m-b", "m-a"], "prefer_window_ms" => 5_000}, 0x80,
              @preferred},
+            {%{"prefer_partitions" => ["m-b"], "prefer_window_ms" => 4_294_967_295}, 0x80,
+             <<4_294_967_295::64, 1::32, 3::32, "m-b">>},
             {%{"prefer_partitions" => ["m-b"]}, 0x80, <<-1::64, 1::32, 3::32, "m-b">>}
           ] do
         claim =
@@ -91,10 +107,23 @@ defmodule FerricStore.Flow.ClaimPreferenceTest do
       for wrong <- [
             %{"prefer_partitions" => "m-b"},
             %{"prefer_partitions" => [1]},
-            %{"prefer_partitions" => ["m-b"], "prefer_window_ms" => 0}
+            %{"prefer_partitions" => ["m-b"], "prefer_window_ms" => 0},
+            %{"prefer_partitions" => ["m-b"], "prefer_window_ms" => 4_294_967_296},
+            %{"prefer_window_ms" => 5_000},
+            %{"prefer_partitions" => [], "prefer_window_ms" => 5_000},
+            %{"prefer_partitions" => nil, "prefer_window_ms" => 0},
+            %{"prefer_partitions" => [], "prefer_window_ms" => "bad"}
           ] do
         claim = Map.merge(%{"type" => "gen", "worker" => "w"}, wrong)
         assert FlowPushCodec.claim_due_iodata(claim) == :error
+
+        complete_cmd = %{
+          opcode: @complete_many,
+          body: %{"items" => [Tuple.to_list(@job)], "now_ms" => 1}
+        }
+
+        claim_cmd = %{opcode: @claim_due, body: claim}
+        assert :fallback == FlowCompleteClaimPipeline.build([complete_cmd, claim_cmd], [])
       end
     end
   end
@@ -175,6 +204,16 @@ defmodule FerricStore.Flow.ClaimPreferenceTest do
         Process.flag(:trap_exit, true)
         refusal = {:error, "ERR native unknown flow option prefer_partitions"}
         {_store, worker} = start_worker(context, [], @prefers, refusal)
+
+        assert_receive {:EXIT, ^worker, {:claim_refused, %FerricStore.Error{} = error}}, 2_000
+        assert Exception.message(error) =~ "prefer_partitions"
+      end
+
+      @tag capture_log: true
+      test "stops cleanly when prefer_window_ms is configured without prefer_partitions",
+           context do
+        Process.flag(:trap_exit, true)
+        {_store, worker} = start_worker(context, [], prefer_window_ms: 5_000)
 
         assert_receive {:EXIT, ^worker, {:claim_refused, %FerricStore.Error{} = error}}, 2_000
         assert Exception.message(error) =~ "prefer_partitions"

@@ -30,14 +30,14 @@ defmodule FerricStore.Queue.WorkerPull do
   def push_unavailable?(_reason), do: false
 
   @spec run(map()) ::
-          {:claimed, [map()]} | :idle | {:retry, list()} | {:refused, Error.t(), list()}
+          {:claimed, [map()], list()} | :idle | {:retry, list()} | {:refused, Error.t(), list()}
   def run(state) do
     claim_opts =
       state.claim_opts |> Keyword.put_new(:limit, state.batch_size) |> ClaimPreference.ask()
 
     case complete_and_claim(state, state.pending_complete, claim_opts) do
-      {:ok, [_ | _] = jobs} -> {:claimed, jobs}
-      {:ok, _none} -> :idle
+      {:ok, [_ | _] = jobs, pending} -> {:claimed, jobs, pending}
+      {:ok, _none, []} -> :idle
       {:error, pending} -> {:retry, pending}
       {:refused, error, pending} -> {:refused, error, pending}
     end
@@ -53,10 +53,25 @@ defmodule FerricStore.Queue.WorkerPull do
 
   defp fused(state, done, claim_opts) do
     case Queue.complete_and_claim(state.queue, done, [fallback: false] ++ claim_opts) do
-      {:error, reason} -> refused(reason, state, done, claim_opts)
-      %{claimed: claimed} -> claimed(claimed, claim_opts)
+      {:error, reason} ->
+        refused(reason, state, done, claim_opts)
+
+      %{completed: {:error, _reason}, claimed: claimed} ->
+        failed_complete(claimed, done, claim_opts)
+
+      %{claimed: claimed} ->
+        claimed(claimed, claim_opts)
     end
   end
+
+  defp failed_complete({:error, error}, done, claim_opts) do
+    if ClaimPreference.refused?(error, claim_opts),
+      do: {:refused, error, done},
+      else: {:error, done}
+  end
+
+  defp failed_complete([_ | _] = jobs, done, _claim_opts), do: {:ok, jobs, done}
+  defp failed_complete(_none, done, _claim_opts), do: {:error, done}
 
   defp refused(%Error{raw: raw} = error, state, done, claim_opts) do
     cond do
@@ -78,11 +93,11 @@ defmodule FerricStore.Queue.WorkerPull do
 
   defp claim(queue, claim_opts), do: queue |> Queue.claim(claim_opts) |> claimed(claim_opts)
 
-  defp claimed(jobs, _claim_opts) when is_list(jobs), do: {:ok, jobs}
+  defp claimed(jobs, _claim_opts) when is_list(jobs), do: {:ok, jobs, []}
 
   defp claimed({:error, error}, claim_opts) do
-    if ClaimPreference.refused?(error, claim_opts), do: {:refused, error, []}, else: {:ok, []}
+    if ClaimPreference.refused?(error, claim_opts), do: {:refused, error, []}, else: {:ok, [], []}
   end
 
-  defp claimed(_unreadable, _claim_opts), do: {:ok, []}
+  defp claimed(_unreadable, _claim_opts), do: {:ok, [], []}
 end

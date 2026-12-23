@@ -10,7 +10,7 @@ defmodule FerricStore.Flow.ClaimPreference do
 
   @options [:prefer_partitions, :prefer_window_ms]
   @max_items 64
-  @max_exact 9_007_199_254_740_991
+  @max_window_ms 0xFFFF_FFFF
 
   @spec options() :: [atom()]
   def options, do: @options
@@ -48,10 +48,10 @@ defmodule FerricStore.Flow.ClaimPreference do
   """
   @spec refused?(term(), keyword()) :: boolean()
   def refused?(%Error{} = error, claim_opts) do
-    Enum.any?(@options, fn option ->
-      Keyword.has_key?(claim_opts, option) and
-        String.contains?(Exception.message(error), Atom.to_string(option))
-    end)
+    message = Exception.message(error)
+
+    Enum.any?(@options, &Keyword.has_key?(claim_opts, &1)) and
+      Enum.any?(@options, &String.contains?(message, Atom.to_string(&1)))
   end
 
   def refused?(_error, _claim_opts), do: false
@@ -72,10 +72,13 @@ defmodule FerricStore.Flow.ClaimPreference do
       :error ->
         :ok
 
-      {:ok, window} when is_integer(window) and window > 0 and window <= @max_exact ->
+      {:ok, window} when is_integer(window) and window > 0 and window <= @max_window_ms ->
         if Keyword.has_key?(opts, :prefer_partitions),
           do: :ok,
           else: {:error, {:missing_flow_options, :claim_due, [:prefer_partitions]}}
+
+      {:ok, window} when is_integer(window) and window > @max_window_ms ->
+        invalid(:prefer_window_ms, {:maximum, @max_window_ms})
 
       {:ok, _window} ->
         invalid(:prefer_window_ms, :expected_positive_exact_integer)

@@ -7,6 +7,7 @@ defmodule FerricStore.Flow.ReleaseTest do
 
   @release 0x0261
   @release_many 0x0262
+  @claim_due Protocol.opcode(:flow_claim_due)
 
   setup do
     {:ok, port_holder} = Agent.start_link(fn -> nil end)
@@ -20,6 +21,47 @@ defmodule FerricStore.Flow.ReleaseTest do
 
           %{opcode: 0x0007} ->
             NativeServer.topology_payload(Agent.get(port_holder, & &1))
+
+          %{opcode: @claim_due, payload: %{"return" => "RECORDS"}} ->
+            [
+              %{
+                "id" => "job-rec",
+                "type" => "email",
+                "state" => "running",
+                "run_state" => "queued",
+                "partition_key" => "p",
+                "lease_token" => "lease-rec",
+                "fencing_token" => 7,
+                "version" => 2,
+                "priority" => 1,
+                "attempts" => 1,
+                "releases" => 0,
+                "payload" => "hello",
+                "payload_size" => 5,
+                "payload_ref" => "ref-p",
+                "result_ref" => nil,
+                "error_ref" => nil,
+                "created_at_ms" => 1_000,
+                "updated_at_ms" => 1_001,
+                "next_run_at_ms" => nil,
+                "lease_deadline_ms" => 31_000,
+                "lease_owner" => "elixir-worker",
+                "attributes" => %{"tenant" => "acme"},
+                "child_groups" => %{},
+                "parent_flow_id" => nil,
+                "parent_partition_key" => nil,
+                "root_flow_id" => "job-rec",
+                "correlation_id" => nil,
+                "retention_ttl_ms" => 86_400_000,
+                "terminal_retention_until_ms" => nil,
+                "history_hot_max_events" => 64,
+                "history_max_events" => 1_000,
+                "ttl_ms" => nil
+              }
+            ]
+
+          %{opcode: @claim_due} ->
+            [["job-compact", "p", "lease-compact", 3, "queued", %{"tenant" => "acme"}]]
 
           %{opcode: @release_many, payload: %{"independent" => true, "items" => items}} ->
             for {_item, index} <- Enum.with_index(items),
@@ -171,13 +213,62 @@ defmodule FerricStore.Flow.ReleaseTest do
     assert payload["items"] == [["job-1", "l", 4]]
   end
 
+  test "release_many accepts claimed job maps from Flow.claim_due and Queue.claim and still rejects typo keys",
+       %{client: client} do
+    queue = Queue.new(client, "email")
+
+    compact_jobs = Flow.claim_due(client, "email", worker: "w1")
+
+    assert [
+             %{
+               "id" => "job-compact",
+               "run_state" => "queued",
+               "attributes" => %{"tenant" => "acme"}
+             }
+           ] =
+             compact_jobs
+
+    assert "OK" == Flow.release_many(client, compact_jobs, reason: "drain")
+    assert_receive {:native_server_request, %{opcode: @release_many, payload: payload}}
+    assert payload["items"] == [["job-compact", "p", "lease-compact", 3]]
+
+    full_jobs = Queue.claim(queue, limit: 1)
+    assert [%{"id" => "job-rec", "payload" => "hello", "releases" => 0}] = full_jobs
+
+    assert "OK" == Queue.release_many(queue, full_jobs, reason: "drain")
+    assert_receive {:native_server_request, %{opcode: @release_many, payload: payload}}
+    assert payload["items"] == [["job-rec", "p", "lease-rec", 7]]
+
+    assert "OK" == Flow.release_many(client, full_jobs, reason: "drain")
+    assert_receive {:native_server_request, %{opcode: @release_many, payload: payload}}
+    assert payload["items"] == [["job-rec", "p", "lease-rec", 7]]
+
+    typo = %{
+      "id" => "job-1",
+      "lease_token" => "lease-1",
+      "fencing_token" => 1,
+      "fencing_tokn" => 1
+    }
+
+    assert {:error, %FerricStore.Error{raw: {:invalid_flow_release_many_item, ^typo}}} =
+             Flow.release_many(client, [typo])
+
+    assert {:error, %FerricStore.Error{raw: {:invalid_flow_release_many_item, ^typo}}} =
+             Queue.release_many(queue, [typo])
+
+    refute_receive {:native_server_request, %{opcode: @release_many}}, 50
+  end
+
   test "a policy bounds the releases" do
-    for value <- [0, 100, 1_000_000] do
+    for value <- [0, 100, 1_000_000, nil] do
       assert {:ok, %{"max_releases" => ^value}} =
                PolicyCommand.set_payload("email", max_releases: value)
     end
 
-    for value <- [-1, 1_000_001, 1.0, "5", :infinity, nil] do
+    assert {:ok, %{"max_releases" => nil, "replace" => false}} =
+             PolicyCommand.set_payload("email", replace: false, max_releases: nil)
+
+    for value <- [-1, 1_000_001, 1.0, "5", :infinity] do
       assert {:error, {:invalid_policy_option, "max_releases"}} =
                PolicyCommand.set_payload("email", max_releases: value)
     end

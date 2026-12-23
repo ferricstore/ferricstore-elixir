@@ -9,14 +9,27 @@ defmodule FerricStore.Flow.Payload.ClaimedItem do
   import FerricStore.Protocol.ValueDomain, only: [is_signed_64_integer: 1]
 
   @keys ["id", "partition_key", "lease_token", "fencing_token"]
+  @allowed_keys MapSet.new(~w(
+    id type state version priority partition_key payload_ref result_ref error_ref
+    payload result error created_at_ms updated_at_ms next_run_at_ms lease_deadline_ms
+    lease_owner lease_token fencing_token attempts releases history_max_events
+    history_hot_max_events child_groups parent_flow_id parent_partition_key
+    root_flow_id correlation_id terminal_retention_until_ms ttl_ms retention_ttl_ms
+    run_state value_refs values payload_omitted payload_size result_omitted result_size
+    error_omitted error_size max_attempts max_active_ms attributes state_meta
+    indexed_attributes indexed_state_meta rewound_to_event_id event_id fields
+    created_at updated_at next_run_at lease_deadline worker reclaimed partition
+    fork_group fork_arm
+  ))
+  @max_allowed_keys MapSet.size(@allowed_keys)
 
   defguardp is_text(value) when is_binary(value) and value != ""
   defguardp is_fence(value) when is_signed_64_integer(value) and value >= 0
 
   @spec encode(term()) :: {:ok, list()} | :error
-  def encode(%{} = job) when map_size(job) <= 4 do
+  def encode(%{} = job) when map_size(job) <= @max_allowed_keys do
     with {:ok, normalized} <- Types.normalize_map_keys_result(job),
-         [] <- Map.keys(normalized) -- @keys do
+         true <- Enum.all?(Map.keys(normalized), &MapSet.member?(@allowed_keys, &1)) do
       encode_fields(Enum.map(@keys, &Map.get(normalized, &1)))
     else
       _invalid -> :error
