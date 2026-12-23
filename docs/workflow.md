@@ -116,6 +116,43 @@ When `claim_due` succeeds, FerricStore leases the flow and moves current state t
 - Transition claimed work from `"running"` to next business state.
 - Always pass `partition_key`, `lease_token`, and `fencing_token` from the job.
 
+## Preferring partitions
+
+A worker that is quicker with some work than with other, such as a GPU worker
+with a model loaded, can take that work first (ferricstore2 0.2.12 or newer):
+
+```elixir
+{FerricStore.Queue.Worker,
+ queue: queue,
+ handler: &MyApp.Render.run/1,
+ claim_opts: [
+   partition_key: "ANY",
+   # "model:llama", ...
+   prefer_partitions: fn -> MyApp.Models.loaded() end,
+   prefer_window_ms: 60_000
+ ]}
+```
+
+`:prefer_partitions` is a list, best first. For the workers it may also be a
+function that returns one and is called before each claim. A worker with a
+function polls, since a push subscription keeps the list it was opened with. A
+claim that is already waiting on the server keeps the list it was sent with.
+
+- When the preferred partitions have no due Flow, the claim takes the oldest of
+  the others.
+- A preference orders Flows of one priority; a higher priority still goes first.
+- No Flow is passed over for one that fell due `:prefer_window_ms` or more after
+  it. The server's default is 60,000.
+- A claim prefers at most 16 partitions, and only ones it takes from: use
+  `partition_key: "ANY"` or list them in `:partition_keys`. The server refuses
+  others. An empty list prefers nothing.
+
+`Flow.claim_due/3`, `Queue.claim/2`, `Workflow.claim/3`, `complete_and_claim`
+and `open_push_subscription` take both options too. Older servers refuse a claim
+that prefers, and `open_push_subscription` returns
+`{:error, :claim_preference_unsupported}`. A worker whose claim is refused for
+what it prefers stops with `{:claim_refused, error}`.
+
 ## Durable steps and time
 
 `FerricStore.Workflow.advance/3` and `FerricStore.Flow.advance/3` derive the

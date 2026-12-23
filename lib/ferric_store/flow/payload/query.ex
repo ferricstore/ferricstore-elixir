@@ -3,6 +3,8 @@ defmodule FerricStore.Flow.Payload.Query do
 
   import FerricStore.Flow.Payload.Normalize, only: [put_if_present: 3]
 
+  alias FerricStore.Flow.ClaimPreference
+
   def get_payload(id, opts) do
     %{"id" => id}
     |> put_if_present("partition_key", Keyword.get(opts, :partition_key))
@@ -53,6 +55,7 @@ defmodule FerricStore.Flow.Payload.Query do
     |> put_if_present("reclaim_ratio", Keyword.get(opts, :reclaim_ratio))
     |> put_if_present("fork_group", Keyword.get(opts, :fork_group))
     |> put_if_present("fork_arm", Keyword.get(opts, :fork_arm))
+    |> ClaimPreference.put(opts)
   end
 
   defp put_claim_state(map, opts) do

@@ -94,7 +94,7 @@ defmodule FerricStore.ReleaseIntegrationTest do
           )
 
         assert_receive {:started, finished, handler}, 5_000
-        if unquote(name) == :push, do: await_pushed(context, ids)
+        if unquote(name) == :push and native?(), do: await_pushed(context, ids)
         drain = Task.async(fn -> QueueWorker.drain(worker, reason: "deploy") end)
         Process.sleep(100)
         others = claim_all(context.queue, 7)
@@ -147,6 +147,9 @@ defmodule FerricStore.ReleaseIntegrationTest do
       id
     end
   end
+
+  # Over HTTP a worker that may use push polls, and claims one batch at a time.
+  defp native?, do: String.starts_with?(@url, "ferric")
 
   # The server does not send a batch it is still claiming when a subscription
   # ends, and its Flows wait for their leases to end.

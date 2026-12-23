@@ -75,13 +75,13 @@ defmodule FerricStore.Flow.ParityFeaturesTest do
       "return" => "JOBS_COMPACT"
     }
 
-    assert {:ok, <<0x9F, 0x93, _rest::binary>>} =
+    assert {:ok, {:custom_payload, <<0x9F, 0x93, _rest::binary>>}} =
              FlowCompleteClaimPipeline.build(
                [{:flow_complete_many, complete_body}, {:flow_claim_due, claim_body}],
                []
              )
 
-    assert {:ok, <<0x9F, 0x93, _rest::binary>>} =
+    assert {:ok, {:custom_payload, <<0x9F, 0x93, _rest::binary>>}} =
              FlowCompleteClaimPipeline.build(
                [
                  %{opcode: 0x0210, body: complete_body},

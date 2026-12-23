@@ -5,7 +5,9 @@ defmodule FerricStore.Flow.PushSubscription do
   Start with `FerricStore.Flow.open_push_subscription/3`, receive job batches with
   `recv/2`, replenish credits with `grant_credits/3` (defaulting to zero-RTT
   `FLAG_NO_REPLY`), and tear down cleanly with `close/2`. Opening one on a server that
-  does not advertise `flow_push_batch_v1` returns `{:error, :flow_push_unsupported}`.
+  does not advertise `flow_push_batch_v1` returns `{:error, :flow_push_unsupported}`, and
+  one with `:prefer_partitions` on a server before ferricstore2 0.2.12
+  `{:error, :claim_preference_unsupported}`.
   """
 
   use GenServer

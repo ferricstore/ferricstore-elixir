@@ -9,10 +9,12 @@ defmodule FerricStore.Queue.WorkerPull do
   # include_record: false) use one FLOW.COMPLETE_AND_CLAIM round trip, whose
   # claim carries no payload, or the same two commands where the server or the
   # HTTP transport cannot run it. When the completion fails as a whole, the
-  # jobs stay pending and the cycle retries them after the poll interval.
+  # jobs stay pending and the cycle retries them after the poll interval. A claim
+  # refused for what it prefers would be refused again each time, so it is
+  # reported with the completions that did not go through.
 
   alias FerricStore.{Error, Queue}
-  alias FerricStore.Flow.CompleteAndClaimFallback
+  alias FerricStore.Flow.{ClaimPreference, CompleteAndClaimFallback}
 
   @spec compact_claims?(keyword()) :: boolean()
   def compact_claims?(claim_opts) do
@@ -27,14 +29,17 @@ defmodule FerricStore.Queue.WorkerPull do
   def push_unavailable?({:invalid_url_scheme, scheme}), do: scheme in ["http", "https"]
   def push_unavailable?(_reason), do: false
 
-  @spec run(map()) :: {:claimed, [map()]} | :idle | {:retry, list()}
+  @spec run(map()) ::
+          {:claimed, [map()]} | :idle | {:retry, list()} | {:refused, Error.t(), list()}
   def run(state) do
-    claim_opts = Keyword.put_new(state.claim_opts, :limit, state.batch_size)
+    claim_opts =
+      state.claim_opts |> Keyword.put_new(:limit, state.batch_size) |> ClaimPreference.ask()
 
     case complete_and_claim(state, state.pending_complete, claim_opts) do
       {:ok, [_ | _] = jobs} -> {:claimed, jobs}
       {:ok, _none} -> :idle
       {:error, pending} -> {:retry, pending}
+      {:refused, error, pending} -> {:refused, error, pending}
     end
   end
 
@@ -49,16 +54,17 @@ defmodule FerricStore.Queue.WorkerPull do
   defp fused(state, done, claim_opts) do
     case Queue.complete_and_claim(state.queue, done, [fallback: false] ++ claim_opts) do
       {:error, reason} -> refused(reason, state, done, claim_opts)
-      %{claimed: jobs} when is_list(jobs) -> {:ok, jobs}
-      _claim_failed -> {:ok, []}
+      %{claimed: claimed} -> claimed(claimed, claim_opts)
     end
   end
 
-  # Nothing was sent, so the two commands are safe to run in its place.
-  defp refused(%Error{raw: raw}, state, done, claim_opts) do
-    if CompleteAndClaimFallback.unsupported?(raw),
-      do: complete_then_claim(state, done, claim_opts),
-      else: {:error, done}
+  defp refused(%Error{raw: raw} = error, state, done, claim_opts) do
+    cond do
+      # Nothing was sent, so the two commands are safe to run in its place.
+      CompleteAndClaimFallback.unsupported?(raw) -> complete_then_claim(state, done, claim_opts)
+      ClaimPreference.refused?(error, claim_opts) -> {:refused, error, done}
+      true -> {:error, done}
+    end
   end
 
   defp refused(_reason, _state, done, _claim_opts), do: {:error, done}
@@ -70,10 +76,13 @@ defmodule FerricStore.Queue.WorkerPull do
     end
   end
 
-  defp claim(queue, claim_opts) do
-    case Queue.claim(queue, claim_opts) do
-      jobs when is_list(jobs) -> {:ok, jobs}
-      _error -> {:ok, []}
-    end
+  defp claim(queue, claim_opts), do: queue |> Queue.claim(claim_opts) |> claimed(claim_opts)
+
+  defp claimed(jobs, _claim_opts) when is_list(jobs), do: {:ok, jobs}
+
+  defp claimed({:error, error}, claim_opts) do
+    if ClaimPreference.refused?(error, claim_opts), do: {:refused, error, []}, else: {:ok, []}
   end
+
+  defp claimed(_unreadable, _claim_opts), do: {:ok, []}
 end

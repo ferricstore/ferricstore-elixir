@@ -86,6 +86,10 @@ FerricStore.Flow.create(client, "flow-1",
 `claim_due/3` returns compact job maps with attributes by default. Pass
 `include_attributes: false` for the leanest hot path.
 
+`prefer_partitions: [..]` takes due Flows of those partitions first
+(ferricstore2 0.2.12 or newer); see
+[Preferring partitions](workflow.md#preferring-partitions).
+
 FIFO Flow state policy is opt-in per state:
 
 ```elixir

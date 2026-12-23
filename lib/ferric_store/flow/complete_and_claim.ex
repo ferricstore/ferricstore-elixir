@@ -5,14 +5,14 @@ defmodule FerricStore.Flow.CompleteAndClaim do
 
   alias FerricStore.Flow.{
     ArgumentValidator,
+    ClaimPreference,
     ClaimResponseDecoder,
     CompleteAndClaimFallback,
     Payload,
     Response
   }
 
-  alias FerricStore.Protocol
-  alias FerricStore.Protocol.FlowPushCodec
+  alias FerricStore.Protocol.{FlowClaimPartitionsCodec, FlowPushCodec}
   alias FerricStore.{RequestContext, Result}
   alias FerricStore.SDK.Native.PreparedRequests
 
@@ -31,12 +31,12 @@ defmodule FerricStore.Flow.CompleteAndClaim do
     with :ok <- ArgumentValidator.validate(:complete_and_claim, :type, type),
          {:ok, complete_payload} <- build_complete_payload(jobs, opts),
          {:ok, claim_payload} <- build_claim_payload(type, opts),
-         {:ok, body} <- encode_payload(complete_payload, claim_payload),
+         {:ok, payload} <- encode_payload(complete_payload, claim_payload),
          {:ok, context} <- prepare_context(opts) do
       client
       |> PreparedRequests.request(
         FlowPushCodec.complete_and_claim_opcode(),
-        Protocol.custom_payload(body),
+        payload,
         context
       )
       |> decode_result(client, jobs, type, opts, context)
@@ -70,9 +70,8 @@ defmodule FerricStore.Flow.CompleteAndClaim do
   end
 
   defp build_claim_payload(type, opts) do
-    worker = Keyword.get(opts, :worker)
-
-    if is_binary(worker) and worker != "" do
+    with :ok <- validate_worker(Keyword.get(opts, :worker)),
+         :ok <- ClaimPreference.validate(opts) do
       claim_opts =
         opts
         |> Keyword.take([
@@ -88,18 +87,20 @@ defmodule FerricStore.Flow.CompleteAndClaim do
           :reclaim_ratio,
           :include_state,
           :include_attributes
+          | ClaimPreference.options()
         ])
         |> Keyword.put_new(:include_attributes, false)
 
       {:ok, Payload.claim_due_payload(type, claim_opts)}
-    else
-      {:error, {:invalid_flow_option, :worker, worker}}
     end
   end
 
+  defp validate_worker(worker) when is_binary(worker) and worker != "", do: :ok
+  defp validate_worker(worker), do: {:error, {:invalid_flow_option, :worker, worker}}
+
   defp encode_payload(complete_payload, claim_payload) do
     case FlowPushCodec.complete_and_claim_payload(complete_payload, claim_payload) do
-      {:ok, body} -> {:ok, body}
+      {:ok, body} -> {:ok, FlowClaimPartitionsCodec.custom_payload(body, claim_payload)}
       :error -> {:error, :invalid_complete_and_claim_payload}
     end
   end

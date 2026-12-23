@@ -2,7 +2,7 @@ defmodule FerricStore.Flow.PushConnection do
   @moduledoc false
 
   alias FerricStore.{DeadlineBudget, Protocol, URL}
-  alias FerricStore.Protocol.FlowPushCodec
+  alias FerricStore.Protocol.{FlowClaimPartitionsCodec, FlowPushCodec}
   alias FerricStore.SDK.Native.{Connection, ConnectionOptions, SessionBootstrap}
 
   @default_timeout 5_000
@@ -32,7 +32,7 @@ defmodule FerricStore.Flow.PushConnection do
            Connection.request(
              conn,
              FlowPushCodec.subscribe_opcode(),
-             Protocol.custom_payload(body),
+             FlowClaimPartitionsCodec.custom_payload(body, claim_payload),
              1,
              timeout
            ) do

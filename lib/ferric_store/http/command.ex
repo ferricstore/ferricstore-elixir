@@ -67,6 +67,7 @@ defmodule FerricStore.HTTP.Command do
   defp prepare(_message), do: unsupported(:request_shape)
 
   defp prepare_typed(_opcode, {:custom_payload, _body}), do: unsupported(:custom_payload)
+  defp prepare_typed(_opcode, {:custom_payload, _body, _}), do: unsupported(:custom_payload)
 
   defp prepare_typed(opcode, payload) when is_map(payload) do
     case CommandSpec.fetch(opcode) do

@@ -3,7 +3,7 @@ defmodule FerricStore.Flow.PushOptions do
 
   alias FerricStore.Codec.Raw
   alias FerricStore.{DeadlineBudget, Result}
-  alias FerricStore.Flow.{ClaimResponseDecoder, Payload, PushSubscription}
+  alias FerricStore.Flow.{ClaimPreference, ClaimResponseDecoder, Payload, PushSubscription}
 
   @default_timeout 5_000
   @status_atoms %{
@@ -17,9 +17,8 @@ defmodule FerricStore.Flow.PushOptions do
 
   @spec build_claim_payload(binary(), keyword()) :: {:ok, map()} | {:error, term()}
   def build_claim_payload(type, opts) do
-    worker = Keyword.get(opts, :worker)
-
-    if is_binary(worker) and worker != "" do
+    with :ok <- validate_worker(Keyword.get(opts, :worker)),
+         :ok <- ClaimPreference.validate(opts) do
       claim_opts =
         opts
         |> Keyword.take([
@@ -33,16 +32,18 @@ defmodule FerricStore.Flow.PushOptions do
           :reclaim_ratio,
           :include_state,
           :include_attributes
+          | ClaimPreference.options()
         ])
         |> Keyword.put_new(:include_attributes, false)
         |> Keyword.put(:limit, Keyword.get(opts, :max_batch, 16))
         |> Keyword.put(:block_ms, -1)
 
       {:ok, Payload.claim_due_payload(type, claim_opts)}
-    else
-      {:error, {:invalid_flow_option, :worker, worker}}
     end
   end
+
+  defp validate_worker(worker) when is_binary(worker) and worker != "", do: :ok
+  defp validate_worker(worker), do: {:error, {:invalid_flow_option, :worker, worker}}
 
   @spec subscription_params(keyword()) ::
           {:ok, pos_integer(), non_neg_integer(), pos_integer()} | {:error, term()}

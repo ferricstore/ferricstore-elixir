@@ -62,9 +62,9 @@ defmodule FerricStore.SDK.Native.ConnectionEncodingWorker do
   end
 
   defp encode(job) do
-    with :ok <- ReplyCodecGuard.check(job),
+    with {:ok, payload} <- ReplyCodecGuard.check(job),
          {:ok, remaining} <- remaining(job),
-         {:ok, payload} <- PipelinePreparer.prepare(job.opcode, job.payload, job.pipeline_policy),
+         {:ok, payload} <- PipelinePreparer.prepare(job.opcode, payload, job.pipeline_policy),
          response_context = %{
            response_plan: ResponsePlan.build(job.opcode, payload),
            compact_codec: job.compact_response_codec

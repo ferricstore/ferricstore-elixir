@@ -15,6 +15,13 @@ defmodule FerricStore.Queue.Worker do
   HTTP. When the server ends the subscription the worker stops with
   `{:push_closed, reason}`, so its supervisor can restart it.
 
+  `:prefer_partitions` in `:claim_opts` is a list, or a function that is asked
+  before each claim, for a worker whose best partitions change. A subscription
+  keeps the preference it was opened with, so a worker with a function pulls. A
+  claim refused for what it prefers, as by a server before ferricstore2 0.2.12,
+  stops the worker with `{:claim_refused, error}`; after other failed claims it
+  polls on.
+
   A handler that returns `{:error, reason}` or raises fails its job.
   `{:release, opts}`, with the options of `FerricStore.Queue.release/3`, hands
   the job back with no attempt spent. Any other answer completes it.
@@ -113,7 +120,7 @@ defmodule FerricStore.Queue.Worker do
   def handle_info(:poll, state) do
     # A drain that waits behind this message must not see one more claim.
     case WorkerDrain.pending() do
-      nil -> {:noreply, poll(state)}
+      nil -> poll(state)
       drain -> {:noreply, drain_idle(state, drain)}
     end
   end
@@ -148,20 +155,28 @@ defmodule FerricStore.Queue.Worker do
   end
 
   defp poll(state) do
-    {{pending, drain}, delay} =
-      case WorkerPull.run(state) do
-        {:claimed, jobs} -> {WorkerJobs.run(state, jobs), 0}
-        :idle -> {{[], nil}, state.poll_interval}
-        {:retry, pending} -> {{pending, nil}, state.poll_interval}
-      end
+    case WorkerPull.run(state) do
+      {:claimed, jobs} ->
+        polled(state, WorkerJobs.run(state, jobs), 0)
 
-    if drain do
-      finish_drain(state, drain, pending)
-    else
-      Process.send_after(self(), :poll, delay)
-      %{state | pending_complete: pending}
+      :idle ->
+        polled(state, {[], nil}, state.poll_interval)
+
+      {:retry, pending} ->
+        polled(state, {pending, nil}, state.poll_interval)
+
+      {:refused, error, pending} ->
+        {:stop, {:claim_refused, error}, %{state | pending_complete: pending}}
     end
   end
+
+  defp polled(state, {pending, nil}, delay) do
+    Process.send_after(self(), :poll, delay)
+    {:noreply, %{state | pending_complete: pending}}
+  end
+
+  defp polled(state, {completed, drain}, _delay),
+    do: {:noreply, finish_drain(state, drain, completed)}
 
   defp drain_idle(state, drain),
     do: finish_drain(state, WorkerJobs.drain_idle(state, drain), state.pending_complete)

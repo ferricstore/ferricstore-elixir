@@ -1,8 +1,8 @@
 defmodule FerricStore.SDK.Native.PipelineExecution do
   @moduledoc false
 
-  alias FerricStore.{Protocol, RequestContext}
   alias FerricStore.Protocol.{FlowCompleteClaimPipeline, FlowPushCodec, Opcodes}
+  alias FerricStore.RequestContext
   alias FerricStore.SDK.Native.CoordinatorCall
 
   @default_timeout 5_000
@@ -13,10 +13,10 @@ defmodule FerricStore.SDK.Native.PipelineExecution do
     call_timeout = RequestContext.call_timeout(context, @default_timeout)
 
     case FlowCompleteClaimPipeline.build(commands, pipeline_options) do
-      {:ok, fused_body} ->
+      {:ok, fused} ->
         submit_fused_or_fallback(
           client,
-          fused_body,
+          fused,
           pipeline_options,
           payload,
           context,
@@ -34,15 +34,13 @@ defmodule FerricStore.SDK.Native.PipelineExecution do
 
   defp submit_fused_or_fallback(
          client,
-         fused_body,
+         fused,
          pipeline_options,
          payload,
          context,
          call_timeout
        ) do
-    request =
-      {:request, FlowPushCodec.complete_and_claim_opcode(), Protocol.custom_payload(fused_body),
-       context}
+    request = {:request, FlowPushCodec.complete_and_claim_opcode(), fused, context}
 
     case CoordinatorCall.submit(client, request, call_timeout) do
       {:ok, {complete_section, claim_section}} ->

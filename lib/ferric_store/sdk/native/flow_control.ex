@@ -76,6 +76,9 @@ defmodule FerricStore.SDK.Native.FlowControl do
         encoder:
           state.encoder
           |> ConnectionEncoder.put_response_codecs(compact_response_codecs)
+          |> ConnectionEncoder.put_claim_preference(
+            map_option(capabilities, :claim_preference) == true
+          )
           |> ConnectionEncoder.put_stream_xadd_mode(
             map_option(pipeline_modes, :stream_xadd_auto) == 34
           )

@@ -2,6 +2,7 @@ defmodule FerricStore.Flow.CompleteAndClaimFallback do
   @moduledoc false
 
   alias FerricStore.Flow
+  alias FerricStore.Flow.ClaimPreference
   alias FerricStore.HTTP.Error, as: HTTPError
   alias FerricStore.Protocol.FlowCompleteClaimPipeline
 
@@ -23,6 +24,7 @@ defmodule FerricStore.Flow.CompleteAndClaimFallback do
     :timeout,
     :call_timeout,
     :lane_id
+    | ClaimPreference.options()
   ]
 
   @spec maybe_fallback(term(), pid(), list(), binary(), keyword()) ::

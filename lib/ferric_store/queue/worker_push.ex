@@ -5,7 +5,7 @@ defmodule FerricStore.Queue.WorkerPush do
   # the subscription's next batch and sends the worker `{:push_batch, jobs}`
   # or, when the subscription ended, `{:push_closed, reason}`.
 
-  alias FerricStore.Flow.PushSubscription
+  alias FerricStore.Flow.{ClaimPreference, PushSubscription}
   alias FerricStore.Queue
   alias FerricStore.Queue.WorkerPull
 
@@ -18,10 +18,19 @@ defmodule FerricStore.Queue.WorkerPush do
   def start(%{target: nil, mode: :push}, _credits), do: {:error, {:missing_option, :target}}
 
   def start(state, initial_credits) do
+    case obstacle(state.claim_opts) do
+      nil -> push(state, initial_credits)
+      _obstacle when state.mode == :auto -> pull(state)
+      obstacle -> {:error, {:invalid_option, :claim_opts, obstacle}}
+    end
+  end
+
+  # What in the claim options a subscription cannot do.
+  defp obstacle(claim_opts) do
     cond do
-      WorkerPull.compact_claims?(state.claim_opts) -> push(state, initial_credits)
-      state.mode == :auto -> pull(state)
-      true -> {:error, {:invalid_option, :claim_opts, :push_needs_compact_claims}}
+      not WorkerPull.compact_claims?(claim_opts) -> :push_needs_compact_claims
+      ClaimPreference.changes?(claim_opts) -> :push_needs_fixed_preference
+      true -> nil
     end
   end
 
