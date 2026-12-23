@@ -6,6 +6,9 @@ defmodule FerricStore.FlowRouting.RouteSource do
   @auto_partition_prefix "__flow_auto__:"
 
   @spec claim_partition(term()) :: RouteKey.resolution()
+  def claim_partition(selector) when selector in [:auto, :any], do: :none
+  def claim_partition(:global), do: slot_route("f")
+
   def claim_partition(value) when is_binary(value) do
     with {:ok, value} <- RouteKey.validate(value) do
       case String.upcase(value) do

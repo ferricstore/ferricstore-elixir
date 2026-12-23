@@ -39,6 +39,7 @@ defmodule FerricStore.Queue.WorkerJobs do
     %{
       client: state.queue.client,
       concurrency: state.concurrency,
+      supervisor: state.task_supervisor,
       handle: &handle(state.handler, &1),
       settle: nil,
       exit: &{:fail, &1, "handler exit: #{inspect(&2)}"},

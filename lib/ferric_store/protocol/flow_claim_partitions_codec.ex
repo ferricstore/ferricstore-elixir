@@ -6,7 +6,7 @@ defmodule FerricStore.Protocol.FlowClaimPartitionsCodec do
 
   @prefers 0x80
   @default_window -1
-  @max_i64 9_223_372_036_854_775_807
+  @max_window_ms 0xFFFF_FFFF
 
   @spec iodata(map()) :: {:ok, iodata()} | :error
   def iodata(claim) do
@@ -29,6 +29,10 @@ defmodule FerricStore.Protocol.FlowClaimPartitionsCodec do
 
   defp partitions(%{"partition_key" => nil}), do: {:ok, 0, []}
   defp partitions(%{"partition_key" => key}) when is_binary(key), do: {:ok, 1, bin(key)}
+
+  defp partitions(%{"partition_key" => key}) when key in [:any, :auto, :global],
+    do: {:ok, 1, bin(Atom.to_string(key))}
+
   defp partitions(%{"partition_key" => _other}), do: :error
   defp partitions(%{"partition_keys" => nil}), do: {:ok, 0, []}
 
@@ -45,13 +49,14 @@ defmodule FerricStore.Protocol.FlowClaimPartitionsCodec do
   end
 
   defp with_preference(claim, mode, partitions) do
-    if Map.get(claim, "prefer_partitions") in [nil, []],
-      do: {:ok, [mode, partitions]},
-      else: :error
+    if Map.get(claim, "prefer_partitions") in [nil, []] and
+         is_nil(Map.get(claim, "prefer_window_ms")),
+       do: {:ok, [mode, partitions]},
+       else: :error
   end
 
   defp window(nil), do: {:ok, @default_window}
-  defp window(ms) when is_integer(ms) and ms > 0 and ms <= @max_i64, do: {:ok, ms}
+  defp window(ms) when is_integer(ms) and ms > 0 and ms <= @max_window_ms, do: {:ok, ms}
   defp window(_other), do: :error
 
   defp names(names) do

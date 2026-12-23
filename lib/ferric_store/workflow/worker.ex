@@ -31,6 +31,7 @@ defmodule FerricStore.Workflow.Worker do
     :workflow,
     :handlers,
     :states,
+    :task_supervisor,
     :concurrency,
     :batch_size,
     :poll_interval,
@@ -65,11 +66,13 @@ defmodule FerricStore.Workflow.Worker do
   def init(opts) do
     with {:ok, %Workflow{} = workflow} <- require_workflow(Keyword.get(opts, :workflow)),
          {:ok, handlers} <- require_handlers(Keyword.get(opts, :handlers)),
-         {:ok, concurrency} <- WorkerBatch.concurrency(opts) do
+         {:ok, concurrency} <- WorkerBatch.concurrency(opts),
+         {:ok, supervisor} <- Task.Supervisor.start_link() do
       state = %__MODULE__{
         workflow: workflow,
         handlers: handlers,
         states: Map.keys(handlers),
+        task_supervisor: supervisor,
         concurrency: concurrency,
         batch_size: Keyword.get(opts, :batch_size, @default_batch_size),
         poll_interval: Keyword.get(opts, :poll_interval, @default_poll_interval),
@@ -145,6 +148,7 @@ defmodule FerricStore.Workflow.Worker do
     %{
       client: workflow.client,
       concurrency: state.concurrency,
+      supervisor: state.task_supervisor,
       handle: &invoke_handler(handler, &1),
       settle: &Outcome.apply(workflow, &1, &2),
       exit: &Outcome.fail(workflow, &1, "handler exit: #{inspect(&2)}"),

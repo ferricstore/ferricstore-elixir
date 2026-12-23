@@ -3,7 +3,14 @@ defmodule FerricStore.Protocol.FlowPushCodecTest do
 
   alias FerricStore.Flow.PushOptions
   alias FerricStore.Protocol
-  alias FerricStore.Protocol.{CompactFlowPushDecoder, FlowPushCodec, ResponseDecoder}
+
+  alias FerricStore.Protocol.{
+    CompactFlowPushDecoder,
+    FlowClaimPartitionsCodec,
+    FlowPushCodec,
+    ResponseDecoder
+  }
+
   alias FerricStore.SDK.Native.ServerResponseCodecs
   alias FerricStore.Transport.ServerFramePolicy
 
@@ -138,5 +145,39 @@ defmodule FerricStore.Protocol.FlowPushCodecTest do
 
     assert {:ok, 1, 64, 16} = PushOptions.subscription_params([])
     assert {:error, _reason} = PushOptions.subscription_params(max_batch: 0)
+  end
+
+  test "encodes atom partition keys :any, :auto, and :global in compact claims" do
+    complete = %{
+      "items" => [["job-1", "p1", "lease-1", 7]],
+      "now_ms" => 1_700_000_000_000,
+      "return" => "OK_ON_SUCCESS"
+    }
+
+    for {atom_key, expected} <- [any: "any", auto: "auto", global: "global"] do
+      claim = %{
+        "type" => "email",
+        "worker" => "w1",
+        "lease_ms" => 30_000,
+        "limit" => 4,
+        "return" => "JOBS_COMPACT",
+        "partition_key" => atom_key
+      }
+
+      expected_tail = <<1, byte_size(expected)::32, expected::binary>>
+      assert {:ok, part_iodata} = FlowClaimPartitionsCodec.iodata(claim)
+      assert IO.iodata_to_binary(part_iodata) == expected_tail
+
+      assert {:ok, claim_iodata} = FlowPushCodec.claim_due_iodata(claim)
+      assert String.ends_with?(IO.iodata_to_binary(claim_iodata), expected_tail)
+
+      assert {:ok, fused} = FlowPushCodec.complete_and_claim_payload(complete, claim)
+      assert String.ends_with?(fused, expected_tail)
+
+      assert {:ok, sub} = FlowPushCodec.subscribe_payload(1, 16, 4, claim)
+      assert String.ends_with?(sub, expected_tail)
+    end
+
+    assert :error = FlowClaimPartitionsCodec.iodata(%{"partition_key" => :invalid})
   end
 end

@@ -1,7 +1,9 @@
 defmodule FerricStore.Flow.CompleteAndClaimFallbackTest do
   use ExUnit.Case, async: false
 
+  alias FerricStore.HTTP.Error, as: HTTPError
   alias FerricStore.Protocol
+  alias FerricStore.Protocol.FlowCompleteClaimPipeline
   alias FerricStore.SDK
   alias FerricStore.Test.NativeServer
 
@@ -95,13 +97,20 @@ defmodule FerricStore.Flow.CompleteAndClaimFallbackTest do
 
       Bypass.expect(bypass, "POST", "/v1/commands", fn conn ->
         {:ok, body, conn} = Plug.Conn.read_body(conn)
-        [%{"command" => command}] = Jason.decode!(body)["commands"]
-        send(test, {:http_command, command})
+        commands = Jason.decode!(body)["commands"]
 
-        value =
-          if command == "FLOW.CLAIM_DUE", do: [["job-2", "tenant-a", "lease-2", 4]], else: "OK"
+        results =
+          Enum.map(commands, fn %{"command" => command} ->
+            send(test, {:http_command, command})
 
-        results = [%{"status" => "ok", "value" => value}]
+            value =
+              if command == "FLOW.CLAIM_DUE",
+                do: [["job-2", "tenant-a", "lease-2", 4]],
+                else: "OK"
+
+            %{"status" => "ok", "value" => value}
+          end)
+
         envelope = %{"encoding" => "ferricstore-json-v1", "results" => results}
         Plug.Conn.send_resp(conn, 200, Jason.encode!(envelope))
       end)
@@ -131,6 +140,41 @@ defmodule FerricStore.Flow.CompleteAndClaimFallbackTest do
 
       refute_received {:http_command, _any}
     end
+
+    test "a COMPLETE_MANY + CLAIM_DUE pipeline executes over HTTP without hitting native-only", %{
+      client: client
+    } do
+      assert [["ok", "OK"], ["ok", [["job-2", "tenant-a", "lease-2", 4]]]] ==
+               FerricStore.pipeline(client, pipeline_commands())
+
+      assert_received {:http_command, "FLOW.COMPLETE_MANY"}
+      assert_received {:http_command, "FLOW.CLAIM_DUE"}
+      refute_received {:http_command, _more}
+    end
+  end
+
+  test "FlowCompleteClaimPipeline treats pre-send HTTP custom-payload refusal as unsupported" do
+    not_sent = %HTTPError{reason: {:http_native_only, :custom_payload}, delivery: :not_sent}
+    unknown = %HTTPError{reason: {:http_native_only, :custom_payload}, delivery: :unknown}
+    other = %HTTPError{reason: {:http_native_only, :pipeline}, delivery: :not_sent}
+
+    assert FlowCompleteClaimPipeline.unsupported_error?(not_sent)
+    assert FlowCompleteClaimPipeline.unsupported_error?({:error, not_sent})
+    refute FlowCompleteClaimPipeline.unsupported_error?(unknown)
+    refute FlowCompleteClaimPipeline.unsupported_error?(other)
+  end
+
+  test "pipeline with a non-pid client returns invalid_client instead of raising FunctionClauseError" do
+    assert {:error, %FerricStore.Error{raw: {:client_unavailable, :invalid_client}}} =
+             FerricStore.pipeline(:not_a_client, [["PING"]])
+
+    assert {:error, %FerricStore.Error{raw: {:client_unavailable, :invalid_client}}} =
+             FerricStore.pipeline(:not_a_client, [
+               %{opcode: Protocol.opcode(:get), body: %{"key" => "k"}}
+             ])
+
+    assert {:error, %FerricStore.Error{raw: {:client_unavailable, :invalid_client}}} =
+             FerricStore.pipeline(:not_a_client, pipeline_commands())
   end
 
   defp start_client(startup, fused_reply) do

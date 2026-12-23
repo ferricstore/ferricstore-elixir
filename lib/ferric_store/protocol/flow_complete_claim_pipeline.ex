@@ -1,6 +1,7 @@
 defmodule FerricStore.Protocol.FlowCompleteClaimPipeline do
   @moduledoc false
 
+  alias FerricStore.HTTP.Error, as: HTTPError
   alias FerricStore.Protocol.{CommandName, CommandSpec, FlowClaimPartitionsCodec, FlowPushCodec}
   alias FerricStore.Types
 
@@ -43,6 +44,13 @@ defmodule FerricStore.Protocol.FlowCompleteClaimPipeline do
   # is returned as it is and never resent as two commands.
   @spec unsupported_error?(term()) :: boolean()
   def unsupported_error?(:flow_complete_and_claim_unsupported), do: true
+
+  def unsupported_error?(%HTTPError{
+        reason: {:http_native_only, :custom_payload},
+        delivery: :not_sent
+      }),
+      do: true
+
   def unsupported_error?({:error, reason}), do: unsupported_error?(reason)
   def unsupported_error?(_other), do: false
 

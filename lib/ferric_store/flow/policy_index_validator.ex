@@ -22,7 +22,7 @@ defmodule FerricStore.Flow.PolicyIndexValidator do
       else: PolicyValidation.error("max_active_ms")
   end
 
-  defp validate_max_releases(:error), do: :ok
+  defp validate_max_releases(entry) when entry in [:error, {:ok, nil}], do: :ok
 
   defp validate_max_releases({:ok, value}) when is_integer(value) and value in 0..@max_releases,
     do: :ok

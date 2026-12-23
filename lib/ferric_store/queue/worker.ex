@@ -44,6 +44,7 @@ defmodule FerricStore.Queue.Worker do
     :mode,
     :subscription,
     :receiver_task,
+    :task_supervisor,
     :concurrency,
     :batch_size,
     :poll_interval,
@@ -94,20 +95,22 @@ defmodule FerricStore.Queue.Worker do
   def init(opts) do
     with {:ok, %Queue{} = queue} <- require_queue(Keyword.get(opts, :queue)),
          {:ok, handler} <- require_handler(Keyword.get(opts, :handler)),
-         {:ok, concurrency} <- WorkerBatch.concurrency(opts) do
-      state = %__MODULE__{
-        queue: queue,
-        handler: handler,
-        target: Keyword.get(opts, :target),
-        mode: Keyword.get(opts, :mode, :auto),
-        concurrency: concurrency,
-        batch_size: Keyword.get(opts, :batch_size, @default_batch_size),
-        poll_interval: Keyword.get(opts, :poll_interval, @default_poll_interval),
-        claim_opts: Keyword.get(opts, :claim_opts, []),
-        complete_opts: Keyword.get(opts, :complete_opts, return_ok_on_success: true)
-      }
-
-      WorkerPush.start(state, Keyword.get(opts, :initial_credits, @default_initial_credits))
+         {:ok, concurrency} <- WorkerBatch.concurrency(opts),
+         state = %__MODULE__{
+           queue: queue,
+           handler: handler,
+           target: Keyword.get(opts, :target),
+           mode: Keyword.get(opts, :mode, :auto),
+           concurrency: concurrency,
+           batch_size: Keyword.get(opts, :batch_size, @default_batch_size),
+           poll_interval: Keyword.get(opts, :poll_interval, @default_poll_interval),
+           claim_opts: Keyword.get(opts, :claim_opts, []),
+           complete_opts: Keyword.get(opts, :complete_opts, return_ok_on_success: true)
+         },
+         {:ok, started} <-
+           WorkerPush.start(state, Keyword.get(opts, :initial_credits, @default_initial_credits)),
+         {:ok, supervisor} <- Task.Supervisor.start_link() do
+      {:ok, %{started | task_supervisor: supervisor}}
     end
   end
 
@@ -156,8 +159,9 @@ defmodule FerricStore.Queue.Worker do
 
   defp poll(state) do
     case WorkerPull.run(state) do
-      {:claimed, jobs} ->
-        polled(state, WorkerJobs.run(state, jobs), 0)
+      {:claimed, jobs, pending} ->
+        {completed, drain} = WorkerJobs.run(state, jobs)
+        polled(state, {pending ++ completed, drain}, 0)
 
       :idle ->
         polled(state, {[], nil}, state.poll_interval)
@@ -184,9 +188,7 @@ defmodule FerricStore.Queue.Worker do
   defp finish_drain(state, drain, completed) do
     {drain, pending} = WorkerJobs.complete_drained(state, drain, completed)
     WorkerDrain.reply(drain)
-
-    ended = %{state | subscription: nil, receiver_task: nil}
-    %{ended | drained: true, pending_complete: pending}
+    %{state | subscription: nil, receiver_task: nil, drained: true, pending_complete: pending}
   end
 
   defp require_queue(%Queue{} = queue), do: {:ok, queue}

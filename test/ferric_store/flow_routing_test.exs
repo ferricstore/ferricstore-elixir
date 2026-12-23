@@ -208,6 +208,32 @@ defmodule FerricStore.FlowRoutingTest do
              )
   end
 
+  test "claim_due atom partition selectors match their string spellings" do
+    assert :none ==
+             FlowRouting.resolve_payload(Opcodes.flow_claim_due(), %{"partition_key" => :any}, [])
+
+    assert :none ==
+             FlowRouting.resolve_payload(
+               Opcodes.flow_claim_due(),
+               %{"partition_key" => :auto},
+               []
+             )
+
+    assert {:ok, {:slot, slot_for_tag("f")}} ==
+             FlowRouting.resolve_payload(
+               Opcodes.flow_claim_due(),
+               %{"partition_key" => :global},
+               []
+             )
+
+    assert {:error, {:invalid_route_key, :other}} ==
+             FlowRouting.resolve_payload(
+               Opcodes.flow_claim_due(),
+               %{"partition_key" => :other},
+               []
+             )
+  end
+
   defp auto_route(id) do
     bucket = rem(:erlang.crc32(id), 256)
     {:slot, slot_for_tag("fa:#{bucket}")}
