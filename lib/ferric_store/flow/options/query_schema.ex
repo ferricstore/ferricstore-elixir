@@ -56,7 +56,7 @@ defmodule FerricStore.Flow.Options.QuerySchema do
          :include_attributes,
          :fork_group,
          :fork_arm
-       ] ++ @codec ++ @transport},
+       ] ++ FerricStore.Flow.ClaimPreference.options() ++ @codec ++ @transport},
     policy_set:
       {[],
        [

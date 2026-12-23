@@ -1,7 +1,7 @@
 defmodule FerricStore.Protocol.FlowPushCodec do
   @moduledoc false
 
-  alias FerricStore.Protocol.FlowCompleteBatchCodec
+  alias FerricStore.Protocol.{FlowClaimPartitionsCodec, FlowCompleteBatchCodec}
 
   @complete_and_claim_opcode 0x025C
   @subscribe_opcode 0x025D
@@ -32,7 +32,9 @@ defmodule FerricStore.Protocol.FlowPushCodec do
                 "block_ms",
                 "reclaim_expired",
                 "reclaim_ratio",
-                "priority"
+                "priority",
+                "prefer_partitions",
+                "prefer_window_ms"
               ])
 
   def complete_and_claim_opcode, do: @complete_and_claim_opcode
@@ -106,7 +108,7 @@ defmodule FerricStore.Protocol.FlowPushCodec do
          {:ok, reclaim_ratio} <- signed_64(Map.get(payload, "reclaim_ratio", 25)),
          {:ok, priority} <- optional_priority(Map.get(payload, "priority")),
          {:ok, return_mode} <- return_mode(Map.get(payload, "return")),
-         {:ok, partition_iodata} <- encode_partitions(payload) do
+         {:ok, partition_iodata} <- FlowClaimPartitionsCodec.iodata(payload) do
       {:ok,
        [
          <<@claim_tag>>,
@@ -129,24 +131,6 @@ defmodule FerricStore.Protocol.FlowPushCodec do
       do: :ok,
       else: :error
   end
-
-  defp encode_partitions(%{"partition_key" => key}) when is_binary(key),
-    do: {:ok, [<<1>>, bin(key)]}
-
-  defp encode_partitions(%{"partition_key" => nil}), do: {:ok, <<0>>}
-  defp encode_partitions(%{"partition_key" => _other}), do: :error
-
-  defp encode_partitions(%{"partition_keys" => keys}) when is_list(keys) and keys != [] do
-    if Enum.all?(keys, &is_binary/1) do
-      {:ok, [<<2, length(keys)::32>>, Enum.map(keys, &bin/1)]}
-    else
-      :error
-    end
-  end
-
-  defp encode_partitions(%{"partition_keys" => nil}), do: {:ok, <<0>>}
-  defp encode_partitions(%{"partition_keys" => _other}), do: :error
-  defp encode_partitions(_payload), do: {:ok, <<0>>}
 
   defp return_mode(nil), do: {:ok, 1}
   defp return_mode(v) when v in ["RECORDS", "records"], do: :error

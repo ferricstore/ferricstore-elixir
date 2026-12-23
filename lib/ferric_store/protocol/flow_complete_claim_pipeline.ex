@@ -1,13 +1,14 @@
 defmodule FerricStore.Protocol.FlowCompleteClaimPipeline do
   @moduledoc false
 
-  alias FerricStore.Protocol.{CommandName, CommandSpec, FlowPushCodec}
+  alias FerricStore.Protocol.{CommandName, CommandSpec, FlowClaimPartitionsCodec, FlowPushCodec}
   alias FerricStore.Types
 
   @complete_many_opcode CommandSpec.fetch!(:flow_complete_many).opcode
   @claim_due_opcode CommandSpec.fetch!(:flow_claim_due).opcode
 
-  @spec build(list(), keyword()) :: {:ok, binary()} | :fallback
+  @doc "The payload of the one FLOW.COMPLETE_AND_CLAIM that does what `commands` do."
+  @spec build(list(), keyword()) :: {:ok, tuple()} | :fallback
   def build([first, second], pipeline_options) when is_list(pipeline_options) do
     if Keyword.has_key?(pipeline_options, :request_context) do
       :fallback
@@ -17,7 +18,7 @@ defmodule FerricStore.Protocol.FlowCompleteClaimPipeline do
            {:ok, claim_payload} <- extract_payload(second, @claim_due_opcode, "FLOW.CLAIM_DUE"),
            {:ok, body} <-
              FlowPushCodec.complete_and_claim_payload(complete_payload, claim_payload) do
-        {:ok, body}
+        {:ok, FlowClaimPartitionsCodec.custom_payload(body, claim_payload)}
       else
         _other -> :fallback
       end

@@ -2,12 +2,14 @@ defmodule FerricStore.Flow.Options.ClaimCollectionValidator do
   @moduledoc false
 
   alias FerricStore.{BoundedListValidator, DeadlineBudget}
+  alias FerricStore.Flow.ClaimPreference
 
   @max_filter_items 64
 
   @spec validate(atom(), keyword(), DeadlineBudget.t() | nil) :: :ok | {:error, term()}
   def validate(:claim_due, opts, budget) do
-    with {:ok, state_count} <- validate_states(opts, budget),
+    with :ok <- ClaimPreference.validate(opts, budget),
+         {:ok, state_count} <- validate_states(opts, budget),
          {:ok, partition_count} <- validate_partitions(opts, budget),
          do: validate_footprint(state_count, partition_count)
   end

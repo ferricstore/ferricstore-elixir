@@ -11,11 +11,16 @@ defmodule FerricStore.Workflow.Worker do
   - `{:release, opts}`, which hands the job back with no attempt spent
   - `{:fail, reason}` | `{:fail, reason, opts}`
   - `{:wait_for_children, children, opts}`
+
+  `:prefer_partitions` in `:claim_opts` works as in `FerricStore.Queue.Worker`:
+  a list, or a function that is asked before each claim. A claim refused for
+  what it prefers stops the worker with `{:claim_refused, error}`.
   """
 
   use GenServer
 
   alias FerricStore.{FailureFormatter, Workflow}
+  alias FerricStore.Flow.ClaimPreference
   alias FerricStore.Queue.{WorkerBatch, WorkerDrain}
   alias FerricStore.Workflow.Outcome
 
@@ -85,6 +90,9 @@ defmodule FerricStore.Workflow.Worker do
       {:drained, drain} ->
         {:noreply, finish_drain(state, drain)}
 
+      {:refused, error} ->
+        {:stop, {:claim_refused, error}, state}
+
       worked? ->
         Process.send_after(self(), :poll, if(worked?, do: 0, else: state.poll_interval))
         {:noreply, state}
@@ -106,6 +114,7 @@ defmodule FerricStore.Workflow.Worker do
            {claimed?, nil} <- poll_state(state, flow_state) do
         {:cont, worked? or claimed?}
       else
+        {:refused, error} -> {:halt, {:refused, error}}
         {_claimed?, drain} -> {:halt, {:drained, drain}}
         drain -> {:halt, {:drained, drain}}
       end
@@ -113,12 +122,17 @@ defmodule FerricStore.Workflow.Worker do
   end
 
   defp poll_state(state, flow_state) do
-    claim_opts = Keyword.put_new(state.claim_opts, :limit, state.batch_size)
+    claim_opts =
+      state.claim_opts |> Keyword.put_new(:limit, state.batch_size) |> ClaimPreference.ask()
 
     case Workflow.claim(state.workflow, flow_state, claim_opts) do
       jobs when is_list(jobs) and jobs != [] ->
         {_results, drain} = WorkerBatch.run(jobs, plan(state, flow_state))
         {true, drain}
+
+      {:error, error} ->
+        # It would be refused again on every poll.
+        if ClaimPreference.refused?(error, claim_opts), do: {:refused, error}, else: {false, nil}
 
       _empty ->
         {false, nil}

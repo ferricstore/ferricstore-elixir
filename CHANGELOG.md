@@ -18,6 +18,14 @@
 - The workers refuse a `:concurrency` that is not a positive integer when they
   start, with `{:invalid_option, :concurrency, value}`. Before, they started and
   crashed on their first batch.
+- Preferred partitions (ferricstore2 0.2.12 or newer): `:prefer_partitions` in
+  claim options names up to 16 partitions a claim takes Flows from first, best
+  first; `:prefer_window_ms` bounds how long another Flow can be passed over for
+  them. In the `:claim_opts` of `Queue.Worker` and `Workflow.Worker`,
+  `:prefer_partitions` may be a function that is asked before each claim.
+  `complete_and_claim` and `open_push_subscription` take both too. Older servers
+  refuse a claim that prefers, and a worker whose claim is refused for that
+  stops with `{:claim_refused, error}`.
 
 ## 0.19.1 - 2026-12-22
 
