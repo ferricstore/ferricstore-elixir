@@ -510,6 +510,7 @@ defmodule FerricStore.ProtocolTest do
 
   test "pipeline request ids are assigned without an indexed intermediate list" do
     commands = List.duplicate(["PING"], 100_000)
+    :erlang.garbage_collect(self())
     {:reductions, before_build} = Process.info(self(), :reductions)
     payload = Protocol.pipeline_payload(commands)
     {:reductions, after_build} = Process.info(self(), :reductions)

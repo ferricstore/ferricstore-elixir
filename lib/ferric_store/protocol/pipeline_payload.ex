@@ -27,6 +27,9 @@ defmodule FerricStore.Protocol.PipelinePayload do
 
   defp admit([], _count), do: :ok
 
+  defp admit([_, _, _, _, _, _, _, _ | commands], count) when count + 8 <= @max_commands,
+    do: admit(commands, count + 8)
+
   defp admit([_command | _commands], @max_commands),
     do: {:error, {:pipeline_too_large, %{items: @max_commands + 1, limit: @max_commands}}}
 
