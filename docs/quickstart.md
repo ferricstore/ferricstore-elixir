@@ -5,7 +5,7 @@
 ```elixir
 def deps do
   [
-    {:ferricstore_sdk, "~> 0.19.1"}
+    {:ferricstore_sdk, "~> 0.20.0"}
   ]
 end
 ```

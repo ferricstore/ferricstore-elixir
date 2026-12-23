@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.0 - 2026-12-23
 
 - Release (ferricstore2 0.2.11 or newer): `Flow.release/3`, `Queue.release/3`,
   `Workflow.release/3`, `Flow.release_many/3` and `Queue.release_many/3` hand
@@ -26,6 +26,20 @@
   `complete_and_claim` and `open_push_subscription` take both too. Older servers
   refuse a claim that prefers, and a worker whose claim is refused for that
   stops with `{:claim_refused, error}`.
+- Fixed `Queue.Worker` pull-mode completion handling to retain pending
+  completions for retry when a fused `complete_and_claim` reports a completion
+  error alongside newly claimed jobs, and reused a per-worker `Task.Supervisor`
+  with O(1) running-task lookup in `Queue.Worker` and `Workflow.Worker`.
+- Fixed pipelined `FLOW.COMPLETE_MANY` + `FLOW.CLAIM_DUE` over HTTP clients to
+  stay on plain `PIPELINE` instead of attempting native-only fused
+  `FLOW.COMPLETE_AND_CLAIM`, and accepted atom partition selectors (`:any`,
+  `:auto`, `:global`) in Flow routing and compact claim encoding.
+- Fixed `Flow.release_many/3` and `Queue.release_many/3` to accept full claimed
+  Flow record maps, `Flow.policy_set/3` to allow `max_releases: nil`,
+  `:prefer_window_ms` validation to enforce the unsigned 32-bit wire maximum
+  (`4_294_967_295`) and detect server preference refusals across both preference
+  options, and `Workflow.Outcome` to reject non-keyword outcome options cleanly
+  while preserving caller-supplied option overrides.
 
 ## 0.19.1 - 2026-12-22
 
