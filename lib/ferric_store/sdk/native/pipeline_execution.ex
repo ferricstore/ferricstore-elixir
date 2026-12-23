@@ -8,12 +8,12 @@ defmodule FerricStore.SDK.Native.PipelineExecution do
 
   @default_timeout 5_000
 
-  @spec submit(pid(), list(), keyword(), term(), RequestContext.t()) ::
+  @spec submit(term(), list(), keyword(), term(), RequestContext.t()) ::
           {:ok, term()} | {:error, term()}
   def submit(client, commands, pipeline_options, payload, context) do
     call_timeout = RequestContext.call_timeout(context, @default_timeout)
 
-    if ClientIdentity.type(client) != :http do
+    if is_pid(client) and ClientIdentity.type(client) != :http do
       case FlowCompleteClaimPipeline.build(commands, pipeline_options) do
         {:ok, fused} ->
           submit_fused_or_fallback(

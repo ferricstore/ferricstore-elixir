@@ -164,6 +164,19 @@ defmodule FerricStore.Flow.CompleteAndClaimFallbackTest do
     refute FlowCompleteClaimPipeline.unsupported_error?(other)
   end
 
+  test "pipeline with a non-pid client returns invalid_client instead of raising FunctionClauseError" do
+    assert {:error, %FerricStore.Error{raw: {:client_unavailable, :invalid_client}}} =
+             FerricStore.pipeline(:not_a_client, [["PING"]])
+
+    assert {:error, %FerricStore.Error{raw: {:client_unavailable, :invalid_client}}} =
+             FerricStore.pipeline(:not_a_client, [
+               %{opcode: Protocol.opcode(:get), body: %{"key" => "k"}}
+             ])
+
+    assert {:error, %FerricStore.Error{raw: {:client_unavailable, :invalid_client}}} =
+             FerricStore.pipeline(:not_a_client, pipeline_commands())
+  end
+
   defp start_client(startup, fused_reply) do
     {:ok, port_holder} = Agent.start_link(fn -> nil end)
 
