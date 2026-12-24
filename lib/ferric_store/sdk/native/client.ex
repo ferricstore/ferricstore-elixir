@@ -112,6 +112,8 @@ defmodule FerricStore.SDK.Native.Client do
   @doc """
   Asks the server to tell this process about events. See `FerricStore.SDK.subscribe_events/3`.
 
+  Needs the FerricStore (Elixir) server.
+
   ## Examples
 
       {:ok, _reply} = FerricStore.SDK.Native.Client.subscribe_events(client, ["FLOW_WAKE"])

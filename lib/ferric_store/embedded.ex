@@ -52,16 +52,17 @@ defmodule FerricStore.Embedded do
       Opening a large directory takes longer.
     * `:stop_timeout` - milliseconds the node may take to stop, `10_000` unless given.
       Then it is killed, which loses nothing that was answered.
-    * `:max_in_flight_bytes` - how many bytes of requests the node takes in at a time,
-      64 MiB unless given. Above it a call returns a `:busy` error.
+    * `:max_in_flight_bytes` - how many bytes of requests the node holds at a time,
+      64 MiB unless given. Requests above it wait until others are answered.
     * `:client_clock` - `true` lets a call set its own `:now_ms`, so that a test can move
       the time. `false` unless given. Never use it in production.
     * `:node_args` - more arguments for the program, as a list of texts.
 
   Returns `{:error, {:binary_not_found, message}}` without a program,
-  `{:error, {:node_exited_before_ready, status, output}}` when the node could not
-  start, for example because the directory is in use, and `{:error, {:start_timeout, _}}`
-  when it took too long.
+  `{:error, {:node_exited_before_ready, status, output}}` when the node could not start,
+  and `{:error, {:start_timeout, milliseconds, program, output}}` when it was not ready in
+  time. The latter also comes when another node has the directory: the new one waits for
+  it.
 
   ## Examples
 

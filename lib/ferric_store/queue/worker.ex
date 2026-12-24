@@ -47,7 +47,8 @@ defmodule FerricStore.Queue.Worker do
 
   A worker normally *pulls*: it asks for jobs, and when there are none it asks again after
   `:poll_interval`. Give `claim_opts: [block_ms: 5_000]` to let the server hold the question
-  until a job comes; then work starts at once, with few requests.
+  until a job comes; then work starts at once, with few requests. Such a worker needs a
+  client of its own: other calls of the same client can be held up behind the waiting one.
 
   With *push* the server sends jobs over a connection of its own as they come. It needs
   `:target`, and `claim_opts: [payload: false, include_record: false]`, since pushed jobs
@@ -131,7 +132,7 @@ defmodule FerricStore.Queue.Worker do
       `[return_ok_on_success: true]` unless given.
     * `:mode` - `:auto`, `:pull` or `:push`, `:auto` unless given. See
       [Pull and push](#module-pull-and-push).
-    * `:target` - for push: the URL or the options of `FerricStore.connect/1`.
+    * `:target` - for push: the URL or the options of `FerricStore.start_link/1`.
     * `:initial_credits` - for push: how many jobs the server may send before the first
       ones are done, `64` unless given.
 

@@ -48,12 +48,13 @@ defmodule FerricStore.SDK.KV do
       `"retry_after_ms"` - the server refused the command. A message that starts
       with `WRONGTYPE` means that the key holds another type, for example a list
       where the command needs a hash.
-    * `{:busy, details}` - the server has too much to do. Wait for
-      `details["retry_after_ms"]` milliseconds.
+    * `{:retry_failed, first, last}` - the client has tried twice and nothing was
+      done. The last reason is `{:busy, details}` when the server has too much to do;
+      wait for `details["retry_after_ms"]` milliseconds. It is
+      `{:connect_failed, reason}` when the server cannot be reached.
     * `{:noperm, details}` - the user of this client may not do that.
-    * `:timeout`, `{:connect_failed, reason}` and `{:transport_failed, reason}` -
-      no answer came. Repeat a read freely, and a write if doing it twice is
-      harmless.
+    * `:timeout` and `{:transport_failed, reason}` - no answer came. Repeat a read
+      freely, and a write if doing it twice is harmless.
   """
 
   alias FerricStore.SDK.KV.{CollectionCommands, Runtime, ScalarCommands}

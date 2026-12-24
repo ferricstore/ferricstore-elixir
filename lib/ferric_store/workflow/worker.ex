@@ -123,7 +123,8 @@ defmodule FerricStore.Workflow.Worker do
     * `:claim_opts` - more options for each claim, as in `FerricStore.Workflow.claim/3`, such
       as `partition_key: :any` for Flows that have a partition. `:prefer_partitions` may also
       be a function without arguments, which is asked before each claim. With several
-      states, `:block_ms` makes the others wait too, since they are asked in turn.
+      states, `:block_ms` makes the others wait too, since they are asked in turn; and it
+      can hold up other calls of the same client, so give such a worker its own.
 
   Returns `{:ok, pid}`, or `{:error, reason}`, such as
   `{:invalid_option, :handlers, value}`.

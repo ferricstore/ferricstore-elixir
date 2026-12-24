@@ -413,7 +413,7 @@ defmodule FerricStore.Workflow do
   @doc """
   Opens a connection on which the server sends the Flows that wait in `state`.
 
-  `target` is a URL or the options of `FerricStore.connect/1`, not a client. Options are
+  `target` is a URL or the options of `FerricStore.start_link/1`, not a client. Options are
   those of `FerricStore.Flow.PushSubscription`; the workflow fills in the worker, the lease
   and the codec. Jobs come without their payloads.
 

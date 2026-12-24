@@ -74,7 +74,7 @@ defmodule FerricStore.Flow.PushSubscription do
   Opens a subscription, linked to the calling process.
   `FerricStore.Flow.open_push_subscription/3` is the same.
 
-  `target` is a URL, or the options of `FerricStore.connect/1` as a keyword list or map; not
+  `target` is a URL, or the options of `FerricStore.start_link/1` as a keyword list or map; not
   a client. `type` is the type of the Flows.
 
   ## Options

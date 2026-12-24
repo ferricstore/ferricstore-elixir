@@ -16,17 +16,22 @@ defmodule FerricStore.Error do
 
     * `:message` - a text for logs. For an error that the server sent as a map it is
       that map as text, so take the sentence for people from `error.raw["message"]`.
-    * `:status` - `:busy`, `:noperm`, `:auth` or `:bad_request` when the server
-      answered with one of these, and otherwise `nil`. `:error` stands for a plain
-      refusal without details.
+    * `:status` - `:noperm`, `:auth`, `:bad_request` or `:busy` when the server
+      answered with one of these at once, and otherwise `nil`. `:error` stands for a
+      plain refusal without details. For a server that is still busy at the second try
+      it is `nil`, so look at `:raw`.
     * `:raw` - the reason itself, for code to match on.
 
   ## What to look for in `:raw`
 
-    * `:timeout` - no answer in time. A write may have happened.
-    * `{:connect_failed, reason}`, `{:transport_failed, reason}` and
-      `:connection_backpressure` - the server cannot be reached, or the client has too
-      many requests open. Wait a little and try again.
+    * `:timeout` and `{:transport_failed, reason}` - no answer in time, or the
+      connection broke before it came. A write may have happened.
+    * `{:retry_failed, first, last}` - the client has tried twice. Both are reasons:
+      `{:connect_failed, reason}` when the server cannot be reached, and
+      `{:busy, details}` when it has too much to do. Nothing was done. Wait, for a busy
+      server `details["retry_after_ms"]` milliseconds, and try again.
+    * `:connection_backpressure` - the client has too many requests open. Nothing was
+      sent.
     * A map with `"message"`, `"code"`, `"retryable"`, `"safe_to_retry"` and
       `"retry_after_ms"` - the server refused the command. Try again only when
       `"safe_to_retry"` is `true`, after that many milliseconds.

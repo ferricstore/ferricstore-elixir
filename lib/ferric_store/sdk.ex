@@ -297,7 +297,10 @@ defmodule FerricStore.SDK do
   `FerricStore.Flow.open_push_subscription/3` or a `FerricStore.Queue.Worker`.
 
   Options: `:timeout`, `:call_timeout`, `:endpoint`, and `:subscriber`, the process
-  that gets the events, the caller unless given. Needs the native transport.
+  that gets the events, the caller unless given.
+
+  Needs the FerricStore (Elixir) server and the native transport; ferricstore2 answers
+  with an error.
 
   ## Examples
 

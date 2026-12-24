@@ -275,7 +275,7 @@ defmodule FerricStore.Queue do
   Opens a connection on which the server sends the jobs of this queue as they come.
 
   `FerricStore.Queue.Worker` with `mode: :push` is the easy way to use it. `target` is
-  a URL or the options of `FerricStore.connect/1`, not a client. Options are those of
+  a URL or the options of `FerricStore.start_link/1`, not a client. Options are those of
   `FerricStore.Flow.PushSubscription`; the queue fills in the state, the worker, the
   lease and the codec. Jobs come without their payloads.
 

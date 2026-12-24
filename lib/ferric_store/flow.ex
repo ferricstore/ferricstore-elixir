@@ -10,7 +10,8 @@ defmodule FerricStore.Flow do
 
       "OK" = Flow.create(client, "order-1001", type: "order", payload: "3 books")
 
-      [job] = Flow.claim_due(client, "order", worker: "packer-1", payload: true)
+      [job] = Flow.claim_due(client, "order", worker: "packer-1", include_record: true)
+      "3 books" = job["payload"]
 
       "OK" =
         Flow.complete(client, job["id"],
@@ -55,11 +56,11 @@ defmodule FerricStore.Flow do
 
   ## Finding what you just wrote
 
-  `get/3`, `history/3` and claims see a write as soon as it returned. The functions that
-  find Flows (`list/2`, `search/2`, `terminals/3`, `failures/3`, `by_parent/3`, `by_root/3`,
-  `by_correlation/3`, `stuck/3` and `query/4`) do so on ferricstore2. On FerricStore they
-  read an index that is written a little later, so a new Flow can be missing for a second or
-  two. Do not use them there to check a write.
+  `get/3` and `history/3` see a write as soon as it returned, and so does a claim once the
+  Flow is due. The functions that find Flows (`list/2`, `search/2`, `terminals/3`,
+  `failures/3`, `by_parent/3`, `by_root/3`, `by_correlation/3`, `stuck/3` and `query/4`) do
+  so on ferricstore2. On FerricStore they read an index that is written a little later, so a
+  new Flow can be missing for a second or two. Do not use them there to check a write.
 
   ## Options that every function takes
 
@@ -77,9 +78,17 @@ defmodule FerricStore.Flow do
       for writing and reading.
     * `:partition_key` - the partition that the Flow was made with. Leave it out for
       a Flow made without one. A Flow in a named partition is not found without it.
-    * `:now_ms` - the time that a write counts as, in milliseconds since 1970. It is
-      for tests: the server uses its own clock, unless it was started to take the
-      one of the client.
+    * `:now_ms` - for tests: the time that a write counts as, in milliseconds since
+      1970. The clock of this machine unless given. FerricStore writes it into the Flow,
+      ferricstore2 takes its own clock.
+
+  ## Whose clock
+
+  Whether a Flow is due, and whether a lease has ended, is decided by the clock of the
+  server. But `create/3`, `create_many/3` and `transition/3` send the time of *this*
+  machine as the time from which the Flow is due, unless you give a `:run_at_ms`. If this
+  clock is a minute ahead of the server's, a new Flow is claimed a minute late. So keep the
+  clocks of your machines in step.
 
   ## Changes that a write can make
 
@@ -136,7 +145,8 @@ defmodule FerricStore.Flow do
     * `:partition_key` - the group it belongs to, such as a tenant. Give the same
       one in every later call about this Flow. Unless given, the server picks one
       from the id.
-    * `:run_at_ms` - not to be claimed before this time, in milliseconds since 1970.
+    * `:run_at_ms` - not to be claimed before this time, in milliseconds since 1970. Now,
+      by the clock of this machine, unless given.
     * `:priority` - `0`, `1` or `2`, `0` unless given. Higher is claimed first.
     * `:idempotent` - `true` returns `"OK"` when the same Flow is already there with
       the same content, so that repeating a create after a timeout is safe. With
@@ -204,7 +214,8 @@ defmodule FerricStore.Flow do
       end. Required.
     * `:lease_token`, `:fencing_token` - from the claim. Required.
     * `:payload` - a new payload for the next step. The old one stays unless given.
-    * `:run_at_ms` - not to be claimed in the new state before this time.
+    * `:run_at_ms` - not to be claimed in the new state before this time. Now, by the
+      clock of this machine, unless given.
     * `:priority` - a new priority, `0` to `2`.
     * `:attributes`, `:attributes_merge`, `:attributes_delete`, `:state_meta`,
       `:values`, `:value_refs`, `:drop_values`, `:override_values` - see
@@ -714,7 +725,7 @@ defmodule FerricStore.Flow do
 
   There is no `:result`: to store one, use `complete/3` or `complete_many/3`. Nor
   does the claim bring payloads; use `get/3` with `payload: true`, or claim with
-  `claim_due/3`.
+  `claim_due/3` and `include_record: true`.
 
   Returns `%{completed: completed, claimed: claimed}`. `completed` is what
   `complete_many/3` returns, `claimed` what `claim_due/3` returns, so look at both:
@@ -740,7 +751,7 @@ defmodule FerricStore.Flow do
   For workers that must start the moment that work comes in, without a request for
   every look. `FerricStore.Queue.Worker` with `mode: :push` does this for you.
 
-  `target` says where to connect: a URL or the options of `FerricStore.connect/1`.
+  `target` says where to connect: a URL or the options of `FerricStore.start_link/1`.
   A client is not accepted, since the subscription needs a connection of its own.
   See `FerricStore.Flow.PushSubscription` for the options and how to receive.
 
@@ -936,7 +947,8 @@ defmodule FerricStore.Flow do
     * `:limit` - at most this many, 1 to 10,000, `1` unless given.
     * `:block_ms` - when there is nothing, wait up to this many milliseconds for
       something. It returns as soon as there is. The wait for the answer grows with
-      it unless you give a `:timeout`.
+      it unless you give a `:timeout`. Other calls of the same client can be held up
+      behind a claim that waits, so make it from a client of its own.
 
   ## What to return
 
@@ -946,9 +958,11 @@ defmodule FerricStore.Flow do
     * `:include_state` - `true` adds `"run_state"`, the state it was claimed from.
       `advance/3` and `step/3` need it.
     * `:include_attributes` - `false` leaves `"attributes"` out.
-    * `:include_record` - `true` returns the whole Flow as `get/3` does.
-    * `:payload` - `true` adds the payload, also when it is large: what the answer
-      cannot carry, the SDK fetches with a second request.
+    * `:include_record` - `true` returns the whole Flow as `get/3` does, **with its
+      payload**, also when that is large: what the answer cannot carry, the SDK fetches
+      with a second request.
+    * `:payload` - with `include_record: true`: `false` leaves the payload out. Without
+      `:include_record` it changes nothing, and `true` brings no payload.
     * `:payload_max_bytes` - leave out payloads that are larger.
     * `:values` - names of named values to add, together with `include_record: true`.
     * `:value_max_bytes` - leave out named values that are larger.
@@ -966,7 +980,7 @@ defmodule FerricStore.Flow do
           worker: "mailer-1",
           limit: 10,
           block_ms: 5_000,
-          payload: true
+          include_record: true
         )
 
       # Flows of every tenant, for a type whose Flows have partitions.
