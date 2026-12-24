@@ -350,10 +350,12 @@ defmodule FerricStore.ClientIntegrationTest do
     assert {:ok, namespace_usage} = SDK.namespace_usage(client, prefix)
     assert namespace_usage["prefix"] == prefix
 
-    assert {:ok, flow_query} = SDK.flow_query(client, tenant: "acme")
+    assert {:ok, flow_query} = call_deprecated(SDK, :flow_query, [client, [tenant: "acme"]])
     assert is_list(flow_query)
 
-    assert {:ok, flow_history} = SDK.flow_history(client, unique("flow-history"))
+    assert {:ok, flow_history} =
+             call_deprecated(SDK, :flow_history, [client, unique("flow-history")])
+
     assert is_list(flow_history)
   end
 
@@ -2087,4 +2089,6 @@ defmodule FerricStore.ClientIntegrationTest do
       _other -> nil
     end)
   end
+
+  defp call_deprecated(module, function, args), do: apply(module, function, args)
 end

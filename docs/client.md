@@ -144,7 +144,13 @@ Narrow control-plane helpers over the stable management command contract.
 | ACL | `set_user/4`, `del_user/3`, `get_user/3`, `list_users/2`, `save_acl/2` |
 | Namespace | `ensure_namespace/4`, `get_namespace/3`, `list_namespaces/2`, `delete_namespace/3` |
 | Quota | `set_quota/4`, `get_quota/3`, `quota_usage/3` |
-| Telemetry | `cluster_info/2`, `namespace_usage/3`, `flow_query/3`, `flow_history/4` |
+| Telemetry | `cluster_info/2`, `namespace_usage/3`, `flow_query/3` (deprecated), `flow_history/4` (deprecated) |
+
+`flow_query/3` and `flow_history/4` (and their `FerricStore.SDK` equivalents)
+are deprecated: they send legacy Elixir-only `FERRICSTORE.TELEMETRY`
+subcommands that are unsupported on `ferricstore2` / embedded nodes. Use
+`FerricStore.Flow.query/3` (`FLOW.QUERY`) and `FerricStore.Flow.history/3`
+(`FLOW.HISTORY`) instead.
 
 Top-level `FerricStore.SDK` delegates are also available with `acl_*`,
 namespace, quota, and telemetry names.

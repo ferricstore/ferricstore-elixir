@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Deprecated `FerricStore.SDK.flow_query/3`, `FerricStore.SDK.flow_history/4`,
+  `FerricStore.SDK.Management.flow_query/3`, and
+  `FerricStore.SDK.Management.flow_history/4`, which send legacy Elixir-only
+  `FERRICSTORE.TELEMETRY` `FLOW_QUERY` / `FLOW_HISTORY` commands unsupported on
+  `ferricstore2` and embedded nodes. Use `FerricStore.Flow.query/3`
+  (`FLOW.QUERY`) and `FerricStore.Flow.history/3` (`FLOW.HISTORY`) instead.
+
 ## 0.20.0 - 2026-12-23
 
 - Release (ferricstore2 0.2.11 or newer): `Flow.release/3`, `Queue.release/3`,

@@ -7,9 +7,7 @@ defmodule FerricStore.SDK do
   topology-aware client.
   """
 
-  alias FerricStore.SDK.Invocation
-  alias FerricStore.SDK.KV
-  alias FerricStore.SDK.Management
+  alias FerricStore.SDK.{Invocation, KV, Management, ManagementLegacyTelemetry}
   alias FerricStore.SDK.Native.{Client, ClientOptions, Topology}
 
   defdelegate minimum_server_version(), to: FerricStore.Compatibility
@@ -107,8 +105,32 @@ defmodule FerricStore.SDK do
   defdelegate quota_usage(client, namespace, opts \\ []), to: Management
   defdelegate cluster_info(client, opts \\ []), to: Management
   defdelegate namespace_usage(client, prefix, opts \\ []), to: Management
-  defdelegate flow_query(client, attrs \\ %{}, opts \\ []), to: Management
-  defdelegate flow_history(client, id, attrs \\ %{}, opts \\ []), to: Management
+
+  @doc """
+  Queries safe Flow observability metadata without payload search.
+
+  Deprecated: sends legacy Elixir-only `FERRICSTORE.TELEMETRY FLOW_QUERY`
+  (unsupported on `ferricstore2` / embedded nodes). Use
+  `FerricStore.Flow.query/3` (`FLOW.QUERY`) instead.
+  """
+  @deprecated "Sends legacy Elixir-only FERRICSTORE.TELEMETRY FLOW_QUERY " <>
+                "(unsupported on ferricstore2). Use FerricStore.Flow.query/3 (FLOW.QUERY) instead."
+  @spec flow_query(Management.client(), term(), keyword()) :: Management.response()
+  def flow_query(client, attrs \\ %{}, opts \\ []),
+    do: ManagementLegacyTelemetry.flow_query(client, attrs, opts)
+
+  @doc """
+  Reads safe Flow history metadata without payload search.
+
+  Deprecated: sends legacy Elixir-only `FERRICSTORE.TELEMETRY FLOW_HISTORY`
+  (unsupported on `ferricstore2` / embedded nodes). Use
+  `FerricStore.Flow.history/3` (`FLOW.HISTORY`) instead.
+  """
+  @deprecated "Sends legacy Elixir-only FERRICSTORE.TELEMETRY FLOW_HISTORY " <>
+                "(unsupported on ferricstore2). Use FerricStore.Flow.history/3 (FLOW.HISTORY) instead."
+  @spec flow_history(Management.client(), binary(), term(), keyword()) :: Management.response()
+  def flow_history(client, id, attrs \\ %{}, opts \\ []),
+    do: ManagementLegacyTelemetry.flow_history(client, id, attrs, opts)
 
   defdelegate invocation_definition_put(client, definition, opts \\ []),
     to: Invocation,
