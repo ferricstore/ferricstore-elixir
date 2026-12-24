@@ -3,6 +3,8 @@ defmodule FerricStore.Test.ArchitectureCase do
 
   import ExUnit.Assertions
 
+  alias FerricStore.Test.SourceCode
+
   defmacro __using__(_opts) do
     quote do
       use ExUnit.Case, async: true
@@ -32,7 +34,7 @@ defmodule FerricStore.Test.ArchitectureCase do
 
   @doc "Counts the lines of code of a source, without its blank lines, comments and documentation."
   def source_line_count(relative_path) do
-    relative_path |> source() |> FerricStore.Test.SourceCode.code_line_count()
+    relative_path |> source() |> SourceCode.code_line_count()
   end
 
   def source_contains?(relative_path, pattern),

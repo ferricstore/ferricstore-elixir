@@ -40,20 +40,51 @@ defmodule FerricStore.DocumentationFlowRunTest do
   # Examples that show a piece of a module, so there is nothing to call.
   @not_run ["FerricStore.Codec.decode/1", "FerricStore.Codec.encode/1"]
 
+  # Guides whose examples run from top to bottom, as a reader would try them.
+  @guides ~w(quickstart concepts queues workflow retries data children signals schedules governance push
+             queries history use-cases web client configuration embedded production testing
+             troubleshooting)
+
+  # Examples in them that need another server than an embedded node, or a test suite
+  # of their own.
+  @elsewhere [
+    ".internal",
+    "store.example.com",
+    "SDK.Invocation",
+    "Management.set_user",
+    "subscribe_events",
+    "ExUnit."
+  ]
+
   for module <- @modules do
     test "the examples of #{inspect(module)} do what they show" do
-      problems =
-        unquote(module)
-        |> ExampleRunner.examples()
-        |> Enum.reject(fn {label, _codes} -> label in @not_run end)
-        |> Task.async_stream(&run/1, max_concurrency: 4, timeout: 60_000)
-        |> Enum.flat_map(fn
-          {:ok, {_label, {:ok, _value}}} -> []
-          {:ok, {label, {:error, reason}}} -> ["#{label}: #{reason}"]
-        end)
-
-      assert problems == [], Enum.join(problems, "\n\n")
+      unquote(module)
+      |> ExampleRunner.examples()
+      |> Enum.reject(fn {label, _codes} -> label in @not_run end)
+      |> assert_all_run()
     end
+  end
+
+  test "the examples of the guides do what they show" do
+    assert_all_run(
+      for guide <- @guides do
+        path = "docs/#{guide}.md"
+        {path, path |> ExampleRunner.guide() |> Enum.reject(&String.contains?(&1, @elsewhere))}
+      end
+    )
+  end
+
+  defp assert_all_run(examples) do
+    problems =
+      examples
+      |> Task.async_stream(&run/1, max_concurrency: 8, timeout: 60_000)
+      |> Enum.flat_map(fn
+        {:ok, {_label, {:ok, _value}}} -> []
+        {:ok, {label, {:error, reason}}} -> ["#{label}: #{reason}"]
+      end)
+
+    assert examples != []
+    assert problems == [], Enum.join(problems, "\n\n")
   end
 
   defp run({label, codes}) do
@@ -70,7 +101,13 @@ defmodule FerricStore.DocumentationFlowRunTest do
         label |> String.replace_prefix("FerricStore.", "") |> given(client, url)
       )
 
-    codes = Enum.map(codes, &String.replace(&1, "./.ferricstore", Path.join(dir, "example")))
+    codes =
+      for code <- codes do
+        code
+        |> String.replace("./.ferricstore", Path.join(dir, "example"))
+        |> String.replace("ferric://127.0.0.1:6388", url)
+      end
+
     result = ExampleRunner.run(codes, "", known)
 
     if System.get_env("SHOW_EXAMPLES"), do: IO.puts("#{label} -> #{inspect(result, limit: 30)}")

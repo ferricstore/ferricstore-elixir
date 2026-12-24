@@ -30,6 +30,16 @@ defmodule FerricStore.Test.ExampleRunner do
         do: {label, codes}
   end
 
+  @doc """
+  The examples of a guide to run, in order. A reader puts functions without a module
+  and the lines of a configuration file somewhere else, so those are left out.
+  """
+  def guide(path) do
+    for {_line, code} <- path |> File.read!() |> DocExamples.fenced(),
+        not String.starts_with?(code, ["def ", "defp ", "@impl ", "import Config"]),
+        do: code
+  end
+
   defp doctest?(code), do: DocExamples.doctest?(code)
 
   @doc "Runs `setup` and then `codes`. Returns `{:ok, last_value}` or `{:error, reason}`."
@@ -54,17 +64,18 @@ defmodule FerricStore.Test.ExampleRunner do
   # Clients, sessions and nodes that an example started end with it. Stopping them
   # closes their connections; killing them would not.
   defp stop_all(started) do
-    for pid <- started, is_pid(pid) do
-      Process.unlink(pid)
+    started = Enum.filter(started, &is_pid/1)
+    Enum.each(started, &Process.unlink/1)
 
-      try do
-        GenServer.stop(pid, :shutdown, 15_000)
-      catch
-        :exit, _already_ended -> :ok
-      end
-    end
+    started
+    |> Task.async_stream(&stop/1, timeout: 20_000, max_concurrency: 16)
+    |> Stream.run()
+  end
 
-    :ok
+  defp stop(pid) do
+    GenServer.stop(pid, :shutdown, 15_000)
+  catch
+    :exit, _already_ended -> :ok
   end
 
   defp shown(code, {_value, bindings}) do
@@ -76,7 +87,9 @@ defmodule FerricStore.Test.ExampleRunner do
 
   defp eval(code, bindings) do
     {{value, bindings}, _diagnostics} =
-      Code.with_diagnostics([log: false], fn -> Code.eval_string(code, bindings, __ENV__) end)
+      Code.with_diagnostics([log: false], fn ->
+        Code.eval_string(code, bindings, file: "an example")
+      end)
 
     {value, bindings}
   end

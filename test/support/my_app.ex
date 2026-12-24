@@ -4,6 +4,7 @@
 defmodule MyApp.Payments do
   @moduledoc false
   def apply_event(_id), do: :ok
+  def charge("declined", idempotency_key: _key), do: {:error, :declined}
   def charge(_order_id, idempotency_key: key), do: "ch_" <> key
 end
 
@@ -14,6 +15,8 @@ end
 
 defmodule MyApp.Mailer do
   @moduledoc false
+  def deliver("nobody"), do: {:error, :no_such_address}
+  def deliver("busy"), do: {:error, :timeout}
   def deliver(_job), do: :ok
 end
 
@@ -51,4 +54,15 @@ end
 defmodule MyApp.Secrets do
   @moduledoc false
   def password, do: "correct-horse-battery-staple"
+end
+
+defmodule MyApp.Videos do
+  @moduledoc false
+  def encode(_payload), do: :ok
+end
+
+defmodule MyApp.Models do
+  @moduledoc false
+  def loaded, do: ["model:flux"]
+  def run(_payload), do: :ok
 end

@@ -106,6 +106,11 @@ defmodule FerricStore.DocumentationServerRunTest do
     end
   end
 
+  test "the examples of the key-value guide do what they show", %{client: client} do
+    codes = "docs/key-value.md" |> ExampleRunner.guide() |> Enum.map(&at_test_server/1)
+    assert {:ok, _value} = run(client, "docs/key-value.md", codes)
+  end
+
   test "every example that is not run exists" do
     labels = for module <- @modules, {label, _codes} <- ExampleRunner.examples(module), do: label
     assert Map.keys(@not_run) -- labels == []
