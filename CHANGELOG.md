@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.0 - 2026-12-24
 
 - Implemented `Exception.message/1` on `FerricStore.Flow.QueryError` to format
   `message`, `[code]`, optional `(line, column, byte)` position, `detail`, and
