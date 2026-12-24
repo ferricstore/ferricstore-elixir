@@ -1,20 +1,89 @@
 defmodule FerricStore.Workflow.Worker do
   @moduledoc """
-  Supervised OTP workflow worker dispatching claimed jobs by `run_state` to
-  registered handlers.
+  Works on a workflow without end, as a process under your supervisor.
 
-  Handlers return one of:
-  - `:complete` | `{:complete, result}` | `{:complete, result, opts}`
-  - `{:transition, to_state}` | `{:transition, to_state, opts}`
-  - `{:advance, to_state}` | `{:advance, to_state, opts}`
-  - `{:retry, opts}`
-  - `{:release, opts}`, which hands the job back with no attempt spent
-  - `{:fail, reason}` | `{:fail, reason, opts}`
-  - `{:wait_for_children, children, opts}`
+  You give it a function for each state. It claims the Flows that wait there, runs the
+  function, and does what its answer says: complete, move on, try again later.
 
-  `:prefer_partitions` in `:claim_opts` works as in `FerricStore.Queue.Worker`:
-  a list, or a function that is asked before each claim. A claim refused for
-  what it prefers stops the worker with `{:claim_refused, error}`.
+      handlers = %{
+        "paid" => fn job -> {:transition, "packed", values: %{"items" => job["payload"]}} end,
+        "packed" => fn job ->
+          case MyApp.Shipping.start(job["id"]) do
+            :ok -> :complete
+            {:error, reason} -> {:retry, error: inspect(reason)}
+          end
+        end
+      }
+
+      children = [{FerricStore.Workflow.Worker, workflow: workflow, handlers: handlers}]
+      Supervisor.start_link(children, strategy: :one_for_one)
+
+  States without a function are left alone. That is how a Flow waits for a signal, for its
+  children, or for a worker somewhere else.
+
+  ## What a handler returns
+
+  The handler gets the job, a map with text keys such as `"id"`, `"payload"`, `"run_state"`
+  and `"attempts"`. It runs in a process of its own. It returns one of these; the lease of
+  the job is filled in, and `opts` are the other options of the function named.
+
+    * `:complete`, `{:complete, result}` or `{:complete, result, opts}` - the Flow is done;
+      `FerricStore.Workflow.complete/3`.
+    * `{:transition, state}` or `{:transition, state, opts}` - on to the next state, for any
+      worker; `FerricStore.Workflow.transition/5`.
+    * `{:retry, opts}` - try again later, with `error: reason`;
+      `FerricStore.Workflow.retry/3`.
+    * `{:fail, reason}` or `{:fail, reason, opts}` - failed for good;
+      `FerricStore.Workflow.fail/3`.
+    * `{:release, opts}` - back to its state with no attempt spent;
+      `FerricStore.Workflow.release/3`.
+    * `{:wait_for_children, children, opts}` - start others and wait for them;
+      `FerricStore.Workflow.wait_for_children/4`.
+    * `{:advance, state}` or `{:advance, state, opts}` - moves the Flow and keeps it leased,
+      `FerricStore.Workflow.advance/3`. The worker does **not** go on with it: it waits for
+      the lease to end. You nearly always want `:transition`.
+
+  An exception, a crash or any other answer, `:ok` too, **fails the Flow for good**.
+  Return `{:retry, opts}` for trouble that passes, and catch exceptions that mean the same.
+
+  A handler that calls `FerricStore.Workflow.step/3` or `advance/3` itself holds new tokens
+  that the worker does not know. It must also finish the Flow itself, with the job that it
+  got back; what it returns is refused then and does no harm.
+
+  > #### The codec must be able to store the result {: .warning}
+  >
+  > `FerricStore.Codec.Raw`, the default, takes text, numbers and atoms. With
+  > `{:complete, %{…}}` the Flow is not completed, nothing is logged, and the handler runs
+  > again when the lease ends. Give the workflow `codec: FerricStore.Codec.JSON`, or another
+  > one that fits.
+
+  ## Size the lease for the whole batch
+
+  For each state the worker claims `:batch_size` Flows at once and runs `:concurrency` of
+  them at a time. The leases of all of them start with the claim. So `:lease_ms` in
+  `FerricStore.Workflow.new/3` must be more than `batch_size / concurrency` times the
+  longest step; for slow steps set a small `:batch_size`.
+
+  ## Stopping
+
+  > #### Drain a worker before you stop it {: .warning}
+  >
+  > A supervisor that stops a worker does not wait for its handlers: they are killed, and
+  > their Flows run again when the lease ends. Call `drain/2` first, for example from
+  > `c:Application.prep_stop/1`.
+
+  ## Errors
+
+  A failed claim is tried again after `:poll_interval`, also while the server is away. The
+  worker stops with `{:claim_refused, error}` when the server does not know
+  `:prefer_partitions`, which needs ferricstore2 0.2.12+.
+
+  ## Fields
+
+  The struct is the state of the process, and is only of use in a debugger. `:workflow`,
+  `:handlers`, `:concurrency`, `:batch_size`, `:poll_interval` and `:claim_opts` are the
+  options of `start_link/1`. `:states` are the keys of the handlers, `:task_supervisor` runs
+  the handlers, and `:drained` is `true` after `drain/2`.
   """
 
   use GenServer
@@ -39,9 +108,50 @@ defmodule FerricStore.Workflow.Worker do
     drained: false
   ]
 
+  @doc """
+  Starts a worker, linked to the calling process. Usually your supervisor calls it.
+
+  ## Options
+
+    * `:workflow` - a `FerricStore.Workflow`. Required.
+    * `:handlers` - a map of state to a function that takes a job; see
+      [What a handler returns](#module-what-a-handler-returns). At least one. Required.
+    * `:concurrency` - how many handlers run at the same time, `1` unless given.
+    * `:batch_size` - how many Flows to claim at once for each state, `16` unless given.
+    * `:poll_interval` - milliseconds until the next look when no state had work, `50`
+      unless given.
+    * `:claim_opts` - more options for each claim, as in `FerricStore.Workflow.claim/3`, such
+      as `partition_key: :any` for Flows that have a partition. `:prefer_partitions` may also
+      be a function without arguments, which is asked before each claim. With several
+      states, `:block_ms` makes the others wait too, since they are asked in turn.
+
+  Returns `{:ok, pid}`, or `{:error, reason}`, such as
+  `{:invalid_option, :handlers, value}`.
+
+  ## Examples
+
+      {:ok, _worker} =
+        FerricStore.Workflow.Worker.start_link(
+          workflow: workflow,
+          handlers: %{"paid" => fn _job -> {:transition, "packed"} end},
+          concurrency: 4,
+          claim_opts: [partition_key: :any]
+        )
+  """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts) when is_list(opts), do: GenServer.start_link(__MODULE__, opts)
 
+  @doc """
+  Stops a worker after the batch it is working on.
+
+  It waits up to `timeout` milliseconds, `5_000` unless given. If the batch takes longer it
+  returns all the same, and the worker stops when it is done. Always returns `:ok`, also for
+  a worker that is gone. To hand back what is not done yet, use `drain/2` first.
+
+  ## Examples
+
+      :ok = FerricStore.Workflow.Worker.stop(worker, 30_000)
+  """
   @spec stop(pid(), timeout()) :: :ok
   def stop(worker, timeout \\ 5_000) when is_pid(worker) do
     GenServer.stop(worker, :normal, timeout)
@@ -49,13 +159,22 @@ defmodule FerricStore.Workflow.Worker do
     :exit, _reason -> :ok
   end
 
-  @doc """
-  Stops the worker's claims and hands back the jobs it does not finish. Options
-  and results are those of `FerricStore.Queue.Worker.drain/2`.
+  @doc ~S"""
+  Stops claiming, lets running handlers finish, and hands the other Flows back.
 
-  A handler that moved its job on itself, with `FerricStore.Workflow.advance/3`
-  or `step/3`, holds a lease the worker does not know. If the drain stops it,
-  its job waits for that lease to end.
+  Call it before the node goes down, so that another worker has them at once. The options
+  and what it returns are those of `FerricStore.Queue.Worker.drain/2`.
+
+  A handler that moved its Flow on itself, with `FerricStore.Workflow.advance/3` or
+  `step/3`, holds a lease that the worker does not know. If the drain stops it, its Flow
+  waits for that lease to end.
+
+  ## Examples
+
+      {:ok, %{released: released, timed_out: _}} =
+        FerricStore.Workflow.Worker.drain(worker, timeout: 20_000, reason: "deploy")
+
+      IO.puts("handed back: #{released}")
   """
   @spec drain(pid(), keyword()) ::
           {:ok, %{released: non_neg_integer(), timed_out: boolean()}} | {:error, term()}
