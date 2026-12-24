@@ -26,9 +26,16 @@ schedules, limits. It has **no key-value functions and no Pub/Sub**; those need 
 
 ## Get the program
 
-The package does not contain it. Download the archive for your system from the
-[releases](https://github.com/ferricstore/ferricstore2/releases) (Linux and macOS, x64 and arm64), unpack
-it, and say where it is. The SDK looks in this order:
+The package does not contain it. Download it from the
+[releases](https://github.com/ferricstore/ferricstore2/releases) (Linux and macOS, x64 and arm64):
+
+```bash
+VERSION=0.2.13 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
+export FERRICSTORE_BINARY=$PWD/ferricstore2-v$VERSION-$PLATFORM/ferricstore2
+```
+
+The SDK looks for it in this order:
 
 1. the option `:binary_path`
 2. the environment variable `FERRICSTORE_BINARY`

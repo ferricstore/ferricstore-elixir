@@ -27,12 +27,13 @@ There are two servers. Both keep Flows, the units of work that this page is abou
 | **ferricstore2** | Flows only. One program, which this SDK can start and stop for you. |
 | **FerricStore** | Flows, and also keys, hashes, lists, locks and Pub/Sub. Runs on its own, or as a cluster. |
 
-**ferricstore2, inside your application.** Download the archive for your system from
-the [releases](https://github.com/ferricstore/ferricstore2/releases), unpack it, and
-say where the program is:
+**ferricstore2, inside your application.** Download the program from the
+[releases](https://github.com/ferricstore/ferricstore2/releases), and say where it is:
 
 ```bash
-export FERRICSTORE_BINARY=/opt/ferricstore2/ferricstore2
+VERSION=0.2.13 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
+export FERRICSTORE_BINARY=$PWD/ferricstore2-v$VERSION-$PLATFORM/ferricstore2
 ```
 
 ```elixir
