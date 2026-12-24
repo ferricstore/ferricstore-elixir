@@ -32,19 +32,20 @@ defmodule FerricStore.Test.ExampleRunner do
 
   defp doctest?(code), do: DocExamples.doctest?(code)
 
-  @doc "Runs `setup` and then `codes`. Returns `:ok` or `{:error, reason}`."
+  @doc "Runs `setup` and then `codes`. Returns `{:ok, last_value}` or `{:error, reason}`."
   def run(codes, setup, bindings) do
     task =
       Task.Supervisor.async_nolink(supervisor(), fn ->
         {:links, before} = Process.info(self(), :links)
         {_value, bindings} = eval(setup, bindings)
-        Enum.reduce(codes, bindings, &shown/2)
+        {value, _bindings} = Enum.reduce(codes, {nil, bindings}, &shown/2)
         {:links, links} = Process.info(self(), :links)
         stop_all(links -- before)
+        {:ok, value}
       end)
 
     case Task.yield(task, @timeout) || Task.shutdown(task, :brutal_kill) do
-      {:ok, :ok} -> :ok
+      {:ok, {:ok, value}} -> {:ok, value}
       {:exit, reason} -> {:error, reason |> Exception.format_exit() |> String.slice(0, 1_000)}
       nil -> {:error, "did not end within #{@timeout} ms"}
     end
@@ -66,10 +67,10 @@ defmodule FerricStore.Test.ExampleRunner do
     :ok
   end
 
-  defp shown(code, bindings) do
+  defp shown(code, {_value, bindings}) do
     case eval(code, bindings) do
       {{:error, reason}, _bindings} -> raise "the example ends with an error: #{inspect(reason)}"
-      {_value, bindings} -> bindings
+      {value, bindings} -> {value, bindings}
     end
   end
 

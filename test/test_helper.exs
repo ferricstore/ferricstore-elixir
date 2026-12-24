@@ -5,4 +5,4 @@ http_transport_options =
   end
 
 Application.put_env(:ferricstore_sdk, :http_pool_transport_options, http_transport_options)
-ExUnit.start(exclude: [:integration], assert_receive_timeout: 1_000)
+ExUnit.start(exclude: [:integration, :embedded_node], assert_receive_timeout: 1_000)

@@ -4,10 +4,27 @@
 defmodule MyApp.Payments do
   @moduledoc false
   def apply_event(_id), do: :ok
+  def charge(_order_id, idempotency_key: key), do: "ch_" <> key
+end
+
+defmodule MyApp.Alerts do
+  @moduledoc false
+  def send(_title, _details), do: :ok
+end
+
+defmodule MyApp.Mailer do
+  @moduledoc false
+  def deliver(_job), do: :ok
+end
+
+defmodule MyApp.Images do
+  @moduledoc false
+  def thumbnail(_payload), do: "thumbnail.webp"
 end
 
 defmodule MyApp.Shipping do
   @moduledoc false
+  def start(""), do: {:error, :no_order}
   def start(_order_id), do: :ok
 end
 

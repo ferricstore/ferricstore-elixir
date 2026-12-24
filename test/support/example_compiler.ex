@@ -7,7 +7,7 @@ defmodule FerricStore.Test.ExampleCompiler do
   # function, an arity or a struct field that is not there does not pass.
 
   # What an example may use without making it: a reader knows where these come from.
-  @given ~w(client sdk url queue workflow job jobs subscription session node)a
+  @given ~w(client sdk url queue workflow worker job jobs subscription session node)a
 
   @doc "Returns `:ok` or `{:error, reasons}` for the source of one example."
   def check(code) do
