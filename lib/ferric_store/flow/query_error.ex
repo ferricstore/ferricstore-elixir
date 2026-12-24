@@ -36,7 +36,7 @@ defmodule FerricStore.Flow.QueryError do
     * `:code` - what is wrong, as a name that stays the same: decide on this one. For
       example `"invalid_syntax"`, `"unsupported_query_shape"`, `"unsupported_field"`,
       `"missing_parameter"`, `"invalid_parameter_type"` or `"query_cursor_expired"`. The
-      guide "Queries" lists them.
+      guide "Queries" shows what to write instead for the common ones.
     * `:message` - the same for people.
     * `:detail` - what exactly is wrong, and `:hint` - what to write instead. Both are `nil`
       from servers that do not send them.

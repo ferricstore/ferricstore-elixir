@@ -207,6 +207,9 @@ defmodule FerricStore.SDK.Management do
   @doc """
   Deletes a namespace and its settings. Needs a server with `"namespace_management"`.
 
+  The protocol does not say what becomes of the keys in it. Ask that of the add-on of your
+  server before you count on either.
+
   ## Examples
 
       {:ok, _reply} = FerricStore.SDK.Management.delete_namespace(client, "tenant:acme")

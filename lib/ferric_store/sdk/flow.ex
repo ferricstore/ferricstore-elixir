@@ -1358,8 +1358,8 @@ defmodule FerricStore.SDK.Flow do
           })
     """,
     fork_get: """
-    Reads how the copies of an experiment do. `FerricStore.Flow.Fork.get/3` is the comfortable
-    form.
+    Reads how far the copies of an experiment have come. `FerricStore.Flow.Fork.get/3` is the
+    comfortable form.
 
     Takes `:group` (required). Returns `{:ok, experiment}`, whose `"arms"` have `"counts"` by
     state and `"runs"`.
