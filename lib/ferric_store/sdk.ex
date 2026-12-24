@@ -892,11 +892,21 @@ defmodule FerricStore.SDK do
   defdelegate namespace_usage(client, prefix, opts \\ []), to: Management
 
   @doc """
-  Queries safe Flow observability metadata without payload search.
+  Searches Flows with a command that only old servers have.
 
-  Deprecated: sends legacy Elixir-only `FERRICSTORE.TELEMETRY FLOW_QUERY`
-  (unsupported on `ferricstore2` / embedded nodes). Use
-  `FerricStore.Flow.query/3` (`FLOW.QUERY`) instead.
+  Deprecated: use `FerricStore.Flow.query/4`, which every supported server and
+  ferricstore2 answer.
+
+  ## Examples
+
+      # Instead of flow_query(client, %{type: "order", state: "failed"}):
+      _result =
+        FerricStore.Flow.query(
+          client,
+          "FROM runs WHERE type = 'order' AND state = 'failed' AND partition_key = @tenant " <>
+            "ORDER BY updated_at_ms DESC LIMIT 20 RETURN RECORDS",
+          %{"tenant" => "acme"}
+        )
   """
   @deprecated "Sends legacy Elixir-only FERRICSTORE.TELEMETRY FLOW_QUERY " <>
                 "(unsupported on ferricstore2). Use FerricStore.Flow.query/3 (FLOW.QUERY) instead."
@@ -905,11 +915,15 @@ defmodule FerricStore.SDK do
     do: ManagementLegacyTelemetry.flow_query(client, attrs, opts)
 
   @doc """
-  Reads safe Flow history metadata without payload search.
+  Reads the history of a Flow with a command that only old servers have.
 
-  Deprecated: sends legacy Elixir-only `FERRICSTORE.TELEMETRY FLOW_HISTORY`
-  (unsupported on `ferricstore2` / embedded nodes). Use
-  `FerricStore.Flow.history/3` (`FLOW.HISTORY`) instead.
+  Deprecated: use `FerricStore.Flow.history/3`, which every supported server and
+  ferricstore2 answer.
+
+  ## Examples
+
+      # Instead of flow_history(client, "order-1001"):
+      _events = FerricStore.Flow.history(client, "order-1001", count: 20)
   """
   @deprecated "Sends legacy Elixir-only FERRICSTORE.TELEMETRY FLOW_HISTORY " <>
                 "(unsupported on ferricstore2). Use FerricStore.Flow.history/3 (FLOW.HISTORY) instead."
