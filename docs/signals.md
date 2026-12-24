@@ -32,7 +32,7 @@ there until the signal moves it to `"paid"`, which has one.
 | Option | |
 | --- | --- |
 | `:signal` | What happened, in your own words. It goes into the [history](history.md). Required. |
-| `:if_state` | Only if the Flow is in this state, or in one of a list. |
+| `:if_state` | With `:transition_to`: only if the Flow is in this state, or in one of a list. A signal that moves nothing is not checked. |
 | `:transition_to` | Move it there. Needs `:if_state`. |
 | `:idempotency_key` | The id of the event, for when it [comes twice](#a-webhook-comes-twice-or-late). |
 | `:values` | Named values for the next step. |

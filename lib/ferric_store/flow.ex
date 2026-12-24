@@ -442,8 +442,8 @@ defmodule FerricStore.Flow do
 
     * `:signal` - what happened, in a name of your own. It goes into the history.
       Required.
-    * `:if_state` - only if the Flow is in this state, or in one of a list. Any
-      state unless given.
+    * `:if_state` - with `:transition_to`: only if the Flow is in this state, or
+      in one of a list. A signal that moves nothing is not checked.
     * `:transition_to` - move it to this state. Needs `:if_state`. Without it the
       Flow stays where it is.
     * `:run_at_ms` - with a move: not to be claimed before this time.
@@ -1417,7 +1417,8 @@ defmodule FerricStore.Flow do
 
   ## Options
 
-    * `:partition_key` - the partition of the Flows that use it.
+    * `:partition_key` - the partition of the Flows that use it. Flows of another
+      partition that point at it are refused with `CROSSSLOT`.
     * `:ttl_ms` - remove a shared value after this many milliseconds. It stays
       unless given. Not for a named value.
     * `:owner_flow_id`, `:name` - the Flow it belongs to and its name there, up to
