@@ -49,12 +49,24 @@ defmodule FerricStore.Test.ExampleCompiler do
 
   defp compile(modules, definitions, body, names) do
     sources =
-      modules ++ if(definitions ++ body == [], do: [], else: [wrap(definitions, body, names)])
+      Enum.map(modules, &outside_suite/1) ++
+        if(definitions ++ body == [], do: [], else: [wrap(definitions, body, names)])
 
     case for(problem <- diagnostics(sources), not expected?(problem), do: problem.message) do
       [] -> :ok
       problems -> {:error, problems}
     end
+  end
+
+  # A test module is compiled like the others, but this suite must not run it.
+  defp outside_suite(module) do
+    Macro.prewalk(module, fn
+      {:use, meta, [{:__aliases__, _alias_meta, [:ExUnit, :Case]} = name | options]} ->
+        {:use, meta, [name, Keyword.put(List.first(options, []), :register, false)]}
+
+      other ->
+        other
+    end)
   end
 
   defp wrap(definitions, body, names) do

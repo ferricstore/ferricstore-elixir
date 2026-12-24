@@ -57,6 +57,19 @@ defmodule FerricStore.Architecture.DocumentationExamplesTest do
     end
   end
 
+  test "a test module of an example does not join this suite" do
+    # ExUnit takes in a module when it is compiled, while the suite still loads.
+    example = """
+    defmodule MyApp.SampleTest do
+      use ExUnit.Case, async: true
+      if Module.get_attribute(__MODULE__, :after_compile) != [], do: raise("it joined")
+    end
+    """
+
+    assert ExampleCompiler.check(example) == :ok
+    assert ExampleCompiler.check(String.replace(example, ", async: true", "")) == :ok
+  end
+
   defp assert_all_compile(examples) do
     problems =
       examples
