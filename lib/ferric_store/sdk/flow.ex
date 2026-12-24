@@ -675,7 +675,8 @@ defmodule FerricStore.SDK.Flow do
 
       * `:cron` - five fields: minute, hour, day of month, month, day of week.
         `"0 9 * * MON-FRI"` is nine o'clock on weekdays.
-      * `:every_ms` - again and again, this far apart, from now or from `:start_at_ms`.
+      * `:every_ms` - again and again, this far apart, from now or from `:start_at_ms`. For
+        all the times that it missed while the server was down it makes one Flow.
       * `:delay_ms` - once, this long from now.
       * `:at_ms` - once, at this time.
 
@@ -695,7 +696,7 @@ defmodule FerricStore.SDK.Flow do
         the next one all the same, `"skip"` leaves this time out, `"queue_after_previous"` makes
         it once the last one ended, `"fail_schedule"` stops the schedule for a person to look at.
       * `:overlap_retry_ms` - with `"queue_after_previous"`: how long to wait before looking
-        again, `1_000` unless given.
+        again, `1_000` unless given. It doubles with each look, up to 30 seconds.
       * `:overwrite` - `true` replaces a schedule of this id. Otherwise that is refused, so give
         it when you create schedules at every start of your application.
       * `:expected_state`, `:expected_version` - with `:overwrite`: only if it is still this.

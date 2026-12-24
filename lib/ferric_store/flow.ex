@@ -98,7 +98,8 @@ defmodule FerricStore.Flow do
 
     * `:attributes` - a map of facts to find Flows by, such as `%{region: "eu"}`.
       Others that the Flow has stay. Up to 16, with names of up to 64 bytes and
-      values (text, number or boolean) of up to 256 bytes, 2,048 bytes in all.
+      values of up to 256 bytes, 2,048 bytes in all. A value is a text, a number, a
+      boolean, or a list of up to 16 texts, of which a search finds each one.
     * `:attributes_merge` - the same, and wins where both name one. Not in `create/3`.
     * `:attributes_delete` - a list of names to take away. Not in `create/3`.
     * `:state_meta` - a map of facts about the state that the Flow goes to, such as
@@ -156,8 +157,9 @@ defmodule FerricStore.Flow do
     * `:parent_flow_id`, `:root_flow_id` - notes of where it came from. They tie
       nothing together; for children that report back use `FerricStore.Workflow.wait_for_children/4`.
     * `:max_active_ms` - give up on it this long after it was made, 1 to
-      31,536,000,000 (a year) or `:infinity`. It then ends as `"failed"`. Unless
-      given, the policy of the type decides, else there is no limit.
+      31,536,000,000 (a year) or `:infinity`. It then ends as `"failed"`, at the next
+      claim of its type or a few minutes later. Unless given, the policy of the type
+      decides, else there is no limit.
     * `:retention_ttl_ms` - how long to keep it after it ends. Unless given, the
       policy decides, else 7 days.
     * `:history_max_events` - how many events of its history to keep, 1 to
@@ -224,7 +226,7 @@ defmodule FerricStore.Flow do
       `:lane_id` - see
       [Options that every function takes](#module-options-that-every-function-takes).
 
-  Returns `"OK"`.
+  Returns `"OK"`, and `"OK"` again when it is repeated with the same tokens.
 
   ## Examples
 
@@ -302,7 +304,8 @@ defmodule FerricStore.Flow do
       `:lane_id` - see
       [Options that every function takes](#module-options-that-every-function-takes).
 
-  Returns `"OK"`, also when this was the last attempt; `get/3` tells which.
+  Returns `"OK"`, also when this was the last attempt; `get/3` tells which. When it
+  is repeated with the same tokens it is `"OK"` again, and no attempt is lost.
 
   ## Examples
 
@@ -336,7 +339,7 @@ defmodule FerricStore.Flow do
       `:lane_id` - see
       [Options that every function takes](#module-options-that-every-function-takes).
 
-  Returns `"OK"`.
+  Returns `"OK"`, and `"OK"` again when it is repeated with the same tokens.
 
   ## Examples
 
@@ -371,7 +374,7 @@ defmodule FerricStore.Flow do
       `:lane_id` - see
       [Options that every function takes](#module-options-that-every-function-takes).
 
-  Returns `"OK"`, and `"OK"` again when it is repeated.
+  Returns `"OK"`, and `"OK"` again when it is repeated with the same tokens.
 
   ## Examples
 
@@ -411,7 +414,8 @@ defmodule FerricStore.Flow do
       [Options that every function takes](#module-options-that-every-function-takes).
 
   Returns `"OK"`. `ERR stale flow lease` here means that a worker claimed the Flow
-  since you read it: read it again and repeat.
+  since you read it: read it again and repeat. `ERR flow is terminal; use
+  FLOW.REWIND` means that it had ended before, or was cancelled already.
 
   ## Examples
 
@@ -443,8 +447,11 @@ defmodule FerricStore.Flow do
     * `:transition_to` - move it to this state. Needs `:if_state`. Without it the
       Flow stays where it is.
     * `:run_at_ms` - with a move: not to be claimed before this time.
-    * `:idempotency_key` - the id of the event itself. A second signal with it
-      changes nothing and returns `"OK"`, so a webhook may come twice.
+    * `:idempotency_key` - the id of the event itself, for a webhook that comes
+      twice. On ferricstore2 a second signal with it changes nothing and returns
+      `"OK"`. The FerricStore server writes the second one too, so name the
+      `:if_state` there: once the Flow has moved, the second one is refused. Both
+      refuse the key with other content.
     * `:values`, `:value_refs`, `:drop_values`, `:override_values` - see
       [Changes that a write can make](#module-changes-that-a-write-can-make).
     * `:partition_key`, `:codec`, `:now_ms`, `:timeout`, `:call_timeout`,
@@ -947,7 +954,8 @@ defmodule FerricStore.Flow do
     * `:limit` - at most this many, 1 to 10,000, `1` unless given.
     * `:block_ms` - when there is nothing, wait up to this many milliseconds for
       something. It returns as soon as there is. The wait for the answer grows with
-      it unless you give a `:timeout`. Other calls of the same client can be held up
+      it unless you give a `:timeout`. Do not give `0`: the server takes that as
+      "without end", and the call returns `:timeout`. Other calls of the same client can be held up
       behind a claim that waits, so make it from a client of its own.
 
   ## What to return

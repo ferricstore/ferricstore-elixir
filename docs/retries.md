@@ -176,6 +176,7 @@ A call that did not work returns `{:error, %FerricStore.Error{}}`. Its `:raw` is
 | `ERR stale flow lease` | Your lease ended, or you used old tokens. | Stop. Do not redo the work. |
 | `ERR flow wrong state` | The Flow is not in the state that you named. | For a claimed Flow that is `"running"`. |
 | `ERR flow idempotency conflict` | `idempotent: true`, but the content differs. | Two different jobs have the same id. |
+| `ERR flow signal idempotency conflict` | A signal with this `:idempotency_key` had other content. | Two different events have the same key. |
 
 And these do not come from the server:
 
@@ -197,12 +198,22 @@ case FerricStore.Flow.create(client, "order-1001", type: "order") do
 end
 ```
 
-`:retry_failed` means that the client has tried twice itself, and holds the reason of each try. What is
-safe to repeat after a `:timeout` or a broken connection:
+`:retry_failed` means that the client has tried twice itself, and holds the reason of each try.
 
-  * `complete/3`, `release/3` and `advance` with the same tokens, and any read.
-  * `create/3` with `idempotent: true`, and `signal/3` with an `:idempotency_key`.
-  * Everything else: read the Flow first.
+After a `:timeout` or a broken connection you do not know whether the call arrived. Send it again as it
+was. This is the answer if the first one did arrive:
+
+| Call | The second one | So |
+| --- | --- | --- |
+| `complete/3`, `fail/3`, `retry/3`, `release/3`, `transition/3`, `complete_many/3`, `release_many/3` | `"OK"`, and nothing changes. | Safe, with the same tokens. |
+| `create/3` | `ERR flow already exists` | It is there. With `idempotent: true` the answer is `"OK"`. |
+| `signal/3` | A second signal in the history. | See [a webhook comes twice](signals.md#a-webhook-comes-twice-or-late). |
+| `cancel/3` | `ERR flow is terminal; use FLOW.REWIND` | It is cancelled, or had ended before. |
+| `claim_due/3` | *Other* jobs. | What the first one took comes back when its lease ends. |
+| `advance/3`, `step/3` | `ERR stale flow lease` | The new tokens got lost. Stop; the Flow comes back when its lease ends, and `step/3` then returns the stored result. |
+| `FerricStore.Flow.Children.wait_for_children/4` | `"OK"`, and no more children. | Safe, with the same children. |
+| `FerricStore.SDK.Flow.extend_lease/3` | Extends the lease again. | Safe. |
+| every read | The same. | Safe. |
 
 The client itself repeats a request only when nothing can go wrong: when it could not connect, when
 the server says that repeating is safe, and reads whose connection broke.

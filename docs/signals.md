@@ -34,7 +34,7 @@ there until the signal moves it to `"paid"`, which has one.
 | `:signal` | What happened, in your own words. It goes into the [history](history.md). Required. |
 | `:if_state` | Only if the Flow is in this state, or in one of a list. |
 | `:transition_to` | Move it there. Needs `:if_state`. |
-| `:idempotency_key` | The id of the event. The same one again changes nothing. |
+| `:idempotency_key` | The id of the event, for when it [comes twice](#a-webhook-comes-twice-or-late). |
 | `:values` | Named values for the next step. |
 | `:run_at_ms` | With a move: not to be claimed before this time. |
 
@@ -45,8 +45,14 @@ a Flow that a worker holds, too.
 ## A webhook comes twice, or late
 
 Providers send an event again when they get no answer. Give the id of the event as the
-`:idempotency_key`, and the second one returns `"OK"` and changes nothing. That holds when the Flow
-has moved on meanwhile as well.
+`:idempotency_key`, and always name the `:if_state`. What the second one does depends on the server:
+
+  * ferricstore2 returns `"OK"` and changes nothing, also when the Flow has moved on meanwhile.
+  * The FerricStore server does not know the second one from a new signal. When the first one moved the
+    Flow, the second one is refused with `ERR flow state mismatch`. Without a move it is written once
+    more.
+
+Both refuse a key that came with other content before: `ERR flow signal idempotency conflict`.
 
 If the Flow is not in the state that you named, for example because somebody cancelled it, the answer
 is an error:
