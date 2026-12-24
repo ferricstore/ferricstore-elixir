@@ -1383,7 +1383,7 @@ defmodule FerricStore.SDK.Flow do
     """,
     release: """
     Hands a claimed Flow back without spending an attempt. The same as
-    `FerricStore.Flow.release/3`, with the fields as a map. Needs ferricstore2 0.2.11+.
+    `FerricStore.Flow.release/3`, with the fields as a map. Needs ferricstore2 0.2.11 or newer.
 
     Takes `:id`, `:lease_token` and `:fencing_token`, all required, `:partition_key`,
     `:reason` and `:run_at_ms`. Returns `{:ok, "OK"}`.
@@ -1401,7 +1401,7 @@ defmodule FerricStore.SDK.Flow do
     """,
     release_many: """
     Hands many claimed Flows back at once. The same as `FerricStore.Flow.release_many/3`, with
-    the fields as a map. Needs ferricstore2 0.2.11+.
+    the fields as a map. Needs ferricstore2 0.2.11 or newer.
 
     Takes `:items` as in `complete_many/3` (required), `:partition_key`, `:independent`,
     `:reason` and `:run_at_ms`. Returns `{:ok, "OK"}`, or `{:ok, answers}` with `"ok"` or

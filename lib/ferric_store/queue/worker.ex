@@ -72,7 +72,7 @@ defmodule FerricStore.Queue.Worker do
   A failed claim is tried again after `:poll_interval`, also while the server is away. A
   completion that fails is sent again at the next turn. The worker stops with
   `{:claim_refused, error}` when the server does not know `:prefer_partitions`, which needs
-  ferricstore2 0.2.12+.
+  ferricstore2 0.2.12 or newer.
 
   ## Fields
 

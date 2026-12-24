@@ -27,8 +27,8 @@ defmodule FerricStore.Flow do
   approvals, budgets and other commands that have no function here, use
   `FerricStore.SDK.Flow`.
 
-  Both servers have these functions, FerricStore and ferricstore2. Text that says
-  "ferricstore2 0.2.11+" names the first version of the Rust server that has it.
+  Both servers have these functions, FerricStore and ferricstore2. Where the text
+  says "needs ferricstore2 0.2.11 or newer", the FerricStore server does not have it.
 
   ## What comes back
 
@@ -362,7 +362,7 @@ defmodule FerricStore.Flow do
   in `policy_set/3`) a further one counts as a retry, so that a Flow nobody can do
   does not go round for ever.
 
-  Needs ferricstore2 0.2.11+. FerricStore answers `ERR native unsupported opcode`;
+  Needs ferricstore2 0.2.11 or newer. FerricStore answers `ERR native unsupported opcode`;
   there, let the lease run out or use `retry/3`.
 
   ## Options
@@ -939,7 +939,7 @@ defmodule FerricStore.Flow do
       unless given.
     * `:prefer_partitions` - take from these first, best first, and from the others
       after: up to 16 names. For a GPU worker that has a model loaded. Needs
-      ferricstore2 0.2.12+.
+      ferricstore2 0.2.12 or newer.
     * `:prefer_window_ms` - how long a Flow may be passed over for a preferred one,
       `60_000` unless given.
     * `:fork_group`, `:fork_arm` - only the copies of one arm of a fork; see

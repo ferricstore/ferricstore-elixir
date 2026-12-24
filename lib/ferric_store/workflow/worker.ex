@@ -76,7 +76,7 @@ defmodule FerricStore.Workflow.Worker do
 
   A failed claim is tried again after `:poll_interval`, also while the server is away. The
   worker stops with `{:claim_refused, error}` when the server does not know
-  `:prefer_partitions`, which needs ferricstore2 0.2.12+.
+  `:prefer_partitions`, which needs ferricstore2 0.2.12 or newer.
 
   ## Fields
 
