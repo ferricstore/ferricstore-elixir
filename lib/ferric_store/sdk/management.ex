@@ -315,10 +315,11 @@ defmodule FerricStore.SDK.Management do
   end
 
   @doc """
-  Searches Flows with a command that only old servers have.
+  Searches Flows with the old command `FERRICSTORE.TELEMETRY FLOW_QUERY`.
 
-  Deprecated: use `FerricStore.Flow.query/4`, which every supported server and
-  ferricstore2 answer.
+  Deprecated: use `FerricStore.Flow.query/3`, which both servers answer. An open-source
+  FerricStore answers this one with `{:ok, []}`, whatever Flows it has, and ferricstore2
+  does not have it.
 
   ## Examples
 
@@ -338,10 +339,11 @@ defmodule FerricStore.SDK.Management do
     do: ManagementLegacyTelemetry.flow_query(client, attrs, opts)
 
   @doc """
-  Reads the history of a Flow with a command that only old servers have.
+  Reads the history of a Flow with the old command `FERRICSTORE.TELEMETRY FLOW_HISTORY`.
 
-  Deprecated: use `FerricStore.Flow.history/3`, which every supported server and
-  ferricstore2 answer.
+  Deprecated: use `FerricStore.Flow.history/3`, which both servers answer. An open-source
+  FerricStore answers this one with `{:ok, []}`, whatever the Flow went through, and
+  ferricstore2 does not have it.
 
   ## Examples
 
