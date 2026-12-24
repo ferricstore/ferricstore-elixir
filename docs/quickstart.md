@@ -1,5 +1,9 @@
 # Quickstart
 
+Ten minutes from nothing to an application that does work in the background, and
+goes on with it after a crash. You need Elixir 1.20 and a server, which can run
+inside your application.
+
 ## Install
 
 ```elixir
@@ -14,14 +18,31 @@ end
 mix deps.get
 ```
 
-## Start FerricStore
+## Start a server
 
-This SDK requires FerricStore `~> 0.11.4 or ~> 0.12.0`. The beta API contract changed at 0.11,
-while native framing remains protocol v1.
-Binary rewind-reason persistence requires FerricStore `>= 0.11.19`; older compatible
-servers still support the rewind transition and successor claim.
+There are two servers. Both keep Flows, the units of work that this page is about.
 
-From an SDK checkout, run the immutable server image validated by this release:
+| Server | Use it for |
+| --- | --- |
+| **ferricstore2** | Flows only. One program, which this SDK can start and stop for you. |
+| **FerricStore** | Flows, and also keys, hashes, lists, locks and Pub/Sub. Runs on its own, or as a cluster. |
+
+**ferricstore2, inside your application.** Download the archive for your system from
+the [releases](https://github.com/ferricstore/ferricstore2/releases), unpack it, and
+say where the program is:
+
+```bash
+export FERRICSTORE_BINARY=/opt/ferricstore2/ferricstore2
+```
+
+```elixir
+{:ok, client} = FerricStore.embedded(data_dir: "./.ferricstore")
+```
+
+[An embedded node](embedded.md) has the details.
+
+**FerricStore, in a container.** This SDK needs FerricStore `~> 0.11.4 or ~> 0.12.0`.
+This is the image that the release was tested with:
 
 ```bash
 docker run --rm \
@@ -32,84 +53,106 @@ docker run --rm \
   quay.io/ferricstore/ferricstore:0.12.19@sha256:91364b8a9f1e20fc530154068c9a0dedbf11b2d134b92692b258feeb784eff7d
 ```
 
-## Connect
-
 ```elixir
 {:ok, client} = FerricStore.start_link(url: "ferric://127.0.0.1:6388")
+"PONG" = FerricStore.ping(client)
 ```
 
-Use `ferric://` for plaintext local development. Use `ferrics://` for TLS.
+`FERRICSTORE_PROTECTED_MODE=false` lets anybody in who reaches the port. That is for
+your own machine only; see [Sign in](configuration.md#sign-in).
 
-## KV smoke test
+Everything below is the same for both servers.
+
+## Put work into a queue
+
+A queue holds jobs until a worker has done them. The job is on disk before `enqueue/3`
+returns.
 
 ```elixir
-:ok = FerricStore.set(client, "hello", "world")
-"world" = FerricStore.get(client, "hello")
+queue = FerricStore.Queue.new(client, "email")
+
+"OK" = FerricStore.Queue.enqueue(queue, "mail-1001", payload: "to order 1001")
 ```
 
-## Queue item
+The id says what the job is. A second job with the same id is refused, so a double click
+sends one e-mail.
+
+## Let a worker do it
 
 ```elixir
-queue = FerricStore.Queue.new(client, "email", worker: "email-worker")
-
-FerricStore.Queue.enqueue(queue, "email-1",
-  payload: "welcome:user-1",
-  attributes: %{tenant: "acme"}
-)
-
-FerricStore.Queue.run_once(queue, fn job ->
-  # job is a map with id, lease_token, fencing_token, partition_key, attributes
-  send_email(job["id"])
-  "sent"
-end)
+["OK"] =
+  FerricStore.Queue.run_once(queue, fn job ->
+    MyApp.Mailer.deliver(job["payload"])
+  end)
 ```
 
-If the handler returns `{:error, reason}`, `Queue.run_once/3` calls
-`FLOW.FAIL`. Any other return value becomes the completion result.
-
-## Workflow item
+`run_once/3` takes what is there, runs the function on it and marks it done: right for a
+script. An application puts a worker that never stops under its supervisor:
 
 ```elixir
-workflow = FerricStore.Workflow.new(client, "order", initial_state: "created")
+children = [
+  {FerricStore.Queue.Worker,
+   queue: queue,
+   handler: fn job -> MyApp.Mailer.deliver(job["payload"]) end,
+   concurrency: 8}
+]
 
-FerricStore.Workflow.start(workflow, "order-1",
-  payload: "small routing payload",
-  attributes: %{tenant: "acme"},
-  values: %{order: :erlang.term_to_binary(%{total: 120})}
-)
+Supervisor.start_link(children, strategy: :one_for_one)
+```
 
-[job | _] = FerricStore.Workflow.claim(workflow, "created", limit: 1)
+If the machine loses power while an e-mail is being sent, another worker takes the job
+after 30 seconds. [Queues and workers](queues.md) goes on from here.
 
-{job, charge} =
+## Work that has steps
+
+An order is paid, packed and shipped. A workflow remembers which step was reached, and
+what each step returned.
+
+```elixir
+workflow = FerricStore.Workflow.new(client, "order", initial_state: "placed")
+
+"OK" = FerricStore.Workflow.start(workflow, "order-1001", payload: "3 books")
+
+[job] = FerricStore.Workflow.claim(workflow, "placed")
+
+{job, charge_id} =
   FerricStore.Workflow.step(workflow, job,
-    name: "charge-customer:v1",
+    name: "charge",
+    to_state: "paid",
     run: fn ->
-      Stripe.charge(
-        amount: 150,
-        idempotency_key: "#{job["id"]}:charge-customer:v1"
-      )
-    end,
-    to_state: "charged"
+      MyApp.Payments.charge(job["id"], idempotency_key: job["id"] <> ":charge")
+    end
   )
 
-job = FerricStore.Workflow.advance(workflow, job, to_state: "receipt")
+"OK" =
+  FerricStore.Workflow.complete(workflow, job["id"],
+    partition_key: job["partition_key"],
+    lease_token: job["lease_token"],
+    fencing_token: job["fencing_token"],
+    result: charge_id
+  )
 ```
 
-`step/3` journals the closure result with a stable name and returns the refreshed
-claim plus the stored result. A replay returns that result without rerunning the
-closure. The provider idempotency key is still required for the failure window
-between a successful external call and FerricStore committing the result.
+If the worker dies after the step, the next one gets the stored `charge_id` back and does
+not charge the card again. If it dies *during* the step, the function runs a second time;
+the `idempotency_key` lets the payment provider see that it is the same charge.
 
-Both `step/3` and `advance/3` keep the workflow claimed and update its logical
-`run_state`. To wait for a timer, signal, or approval without occupying a worker,
-persist the waiting business state with `transition/5` and the refreshed claim's
-lease and fencing tokens. See the workflow guide for the complete handoff.
+[Workflows and states](workflow.md) goes on from here.
 
-## Fetch state and history
+## See what happened
 
 ```elixir
-record = FerricStore.Flow.get(client, "order-1", payload: true)
-history = FerricStore.Flow.history(client, "order-1")
+%{"state" => "completed", "result" => _charge_id} =
+  FerricStore.Flow.get(client, "order-1001", payload: true)
+
+history = FerricStore.Flow.history(client, "order-1001")
+for {_event_id, event} <- history, do: event["event"]
+# ["created", "claimed", "step_continued", "step_continued", "completed"]
 ```
 
-Use history for debugging and audit, not replay.
+## Go on
+
+  * [Concepts](concepts.md) - the ten words that the rest of the documentation uses.
+  * [Retries and errors](retries.md) - what to do when work fails.
+  * [Use cases](use-cases.md) - payments, imports, model calls, whole programs.
+  * [Production](production.md) - before you go live.

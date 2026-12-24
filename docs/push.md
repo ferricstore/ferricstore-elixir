@@ -1,0 +1,81 @@
+# Push subscriptions
+
+The server sends Flows to a worker the moment they are due, over a connection that stays open.
+
+You rarely need it. A worker with `claim_opts: [block_ms: 5_000]` waits at the server too, and gets work
+at once. Push needs no request for each batch, which counts for a worker that does thousands of short
+jobs a second. It works over the native protocol only, not over HTTP.
+
+```elixir
+{:ok, client} = FerricStore.start_link(url: "ferric://127.0.0.1:6388")
+
+clicks = FerricStore.Queue.new(client, "click")
+
+{:ok, _supervisor} =
+  Supervisor.start_link(
+    [
+      {FerricStore.Queue.Worker,
+       queue: clicks,
+       mode: :push,
+       target: "ferric://127.0.0.1:6388",
+       claim_opts: [payload: false, include_record: false],
+       handler: fn job -> IO.puts("click " <> job["id"]) end,
+       concurrency: 32}
+    ],
+    strategy: :one_for_one
+  )
+
+"OK" = FerricStore.Queue.enqueue(clicks, "click-1")
+```
+
+`:target` is needed because the subscription has a connection of its own. Pushed jobs come **without their
+payloads**; `:claim_opts` says that you know. Put what the handler needs into the id, or read the payload
+with `FerricStore.Flow.get/3`. If each job needs it, pull instead.
+
+With `mode: :auto`, which is what a worker does unless told otherwise, it uses push when `:target` and
+these `:claim_opts` are there and the server can push, and pulls when not.
+
+## A loop of your own
+
+```elixir
+alias FerricStore.Flow.PushSubscription
+
+"OK" = FerricStore.Flow.create(client, "image-1", type: "thumbnail")
+
+{:ok, subscription} =
+  FerricStore.Flow.open_push_subscription("ferric://127.0.0.1:6388", "thumbnail",
+    worker: "w1",
+    initial_credits: 32,
+    max_batch: 16
+  )
+
+{:ok, jobs} = PushSubscription.recv(subscription)
+
+"OK" = FerricStore.Flow.complete_many(client, jobs)
+:ok = PushSubscription.grant_credits(subscription, length(jobs))
+
+:ok = PushSubscription.close(subscription)
+```
+
+A **credit** is room for one job. The server sends jobs until the credits are used up, and then waits. Give
+back as many as you have finished. That is how a slow worker keeps from being flooded, and forgetting it is
+why a worker stops after its first 64 jobs.
+
+`FerricStore.Flow.PushSubscription.stream/2` turns a subscription into a stream of batches.
+
+## Mind the lease
+
+The lease of a pushed job starts when the server sends it, and not when you get to it. Jobs that wait in the
+subscription use up their time. So give no more credits than you can work off well within a lease.
+
+## Stopping
+
+> #### Close it, do not let it die {: .warning}
+>
+> The connection of a subscription does not end with the process that opened it. If that process crashes, or
+> a supervisor stops a push worker, the server goes on sending jobs until the credits are used up, and each
+> of them waits for its lease to end. The connection goes away with the BEAM.
+
+So call `FerricStore.Queue.Worker.drain/2` before you stop a push worker. For a subscription of your own,
+`FerricStore.Flow.PushSubscription.drain/2` closes it and returns the jobs that you have not seen yet, to hand
+back with `FerricStore.Flow.release_many/3`.

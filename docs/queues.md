@@ -1,0 +1,263 @@
+# Queues and workers
+
+For work that should not hold up a web request, or that must survive a restart: send this
+e-mail, make a thumbnail, tell the warehouse.
+
+```elixir
+{:ok, client} = FerricStore.start_link(url: "ferric://127.0.0.1:6388")
+
+queue = FerricStore.Queue.new(client, "thumbnail", lease_ms: 60_000)
+
+"OK" = FerricStore.Queue.enqueue(queue, "photo-7", payload: "uploads/7.jpg")
+
+{:ok, _supervisor} =
+  Supervisor.start_link(
+    [
+      {FerricStore.Queue.Worker,
+       queue: queue,
+       handler: fn job -> MyApp.Images.thumbnail(job["payload"]) end,
+       concurrency: 4,
+       claim_opts: [block_ms: 5_000]}
+    ],
+    strategy: :one_for_one
+  )
+```
+
+In an application that also makes jobs, give the worker a client of its own; see
+[below](#wait-for-work-without-asking-again-and-again).
+
+Every job goes to one worker at a time. Start as many workers as you like, on as many
+machines as you like; they need not know of each other.
+
+Use a queue when a job is one step and either works or does not. For several steps, for
+waiting, or for retries that the handler asks for, use a [workflow](workflow.md).
+
+## Put jobs in
+
+A producer needs a client and the name of the queue, nothing else.
+
+```elixir
+queue = FerricStore.Queue.new(client, "email")
+
+# Now.
+"OK" = FerricStore.Queue.enqueue(queue, "mail-1001", payload: "to order 1001")
+
+# In three days, before others that are due by then.
+in_three_days = System.system_time(:millisecond) + 3 * 86_400_000
+
+"OK" =
+  FerricStore.Queue.enqueue(queue, "review-1001",
+    payload: "order 1001",
+    run_at_ms: in_three_days,
+    priority: 1
+  )
+
+# Many with one request.
+"OK" =
+  FerricStore.Queue.enqueue_many(queue, [
+    {"mail-1002", "to order 1002"},
+    {"mail-1003", "to order 1003"}
+  ])
+```
+
+If the call times out, you do not know whether the job is there. Send it again with
+`idempotent: true`: when the same job is there already, that returns `"OK"` too.
+
+```elixir
+queue = FerricStore.Queue.new(client, "email")
+job = [payload: "to order 1004", idempotent: true]
+
+"OK" = FerricStore.Queue.enqueue(queue, "mail-1004", job)
+"OK" = FerricStore.Queue.enqueue(queue, "mail-1004", job)
+```
+
+## What the handler returns
+
+| The handler | What happens to the job |
+| --- | --- |
+| returns | It is completed. |
+| returns `{:error, reason}`, raises or crashes | It **fails for good**, with the reason kept. |
+| returns `{:release, opts}` | It goes back with no attempt spent. |
+| takes longer than the lease | Another worker gets it. |
+
+A queue does not try again by itself. When a mail server is down for a minute you want
+another try, so use a workflow with one state for such work:
+
+```elixir
+emails = FerricStore.Workflow.new(client, "newsletter")
+
+handler = fn job ->
+  case MyApp.Mailer.deliver(job["payload"]) do
+    :ok -> :complete
+    {:error, reason} -> {:retry, error: inspect(reason)}
+  end
+end
+
+{:ok, _worker} =
+  FerricStore.Workflow.Worker.start_link(workflow: emails, handlers: %{"queued" => handler})
+```
+
+[Retries and errors](retries.md) says how often and how long.
+
+`FerricStore.Queue.Worker` throws away what the handler returns. To keep a result, use
+`FerricStore.Workflow.Worker` with `{:complete, result}`, or `FerricStore.Queue.run_once/3`.
+
+## Size the lease
+
+A worker claims `:batch_size` jobs at once, 16 unless you say otherwise, and runs
+`:concurrency` of them at a time, 1 unless you say otherwise. **The leases of all of them
+start with the claim**, and nothing makes them longer. With these values and a lease of 30
+seconds, a job may take less than two seconds. If jobs take longer, the last ones of the
+batch run out and are done twice.
+
+So the lease must be more than
+
+```text
+batch_size / concurrency * the longest job
+```
+
+For slow work claim one job for each handler, and take a long lease:
+
+```elixir
+videos = FerricStore.Queue.new(client, "video", lease_ms: 600_000)
+
+{:ok, _worker} =
+  FerricStore.Queue.Worker.start_link(
+    queue: videos,
+    handler: fn job -> MyApp.Videos.encode(job["payload"]) end,
+    concurrency: 2,
+    batch_size: 2
+  )
+```
+
+The price of a long lease is that a crash is noticed late: here after ten minutes. To have
+both, take a short lease and extend it while you work, with
+`FerricStore.SDK.Flow.extend_lease/3`. The workers do not do that for you.
+
+## Wait for work without asking again and again
+
+A worker that finds nothing asks again after `:poll_interval`, 50 milliseconds unless you say
+otherwise. With `claim_opts: [block_ms: 5_000]` the server holds the question until a job
+comes, up to five seconds. Work then starts at once, and an idle worker sends a request every
+five seconds in place of twenty a second.
+
+**Then give each worker a client of its own.** Requests of one client share its connections, and
+those that come after a waiting claim can be held up until it ends, here for up to five seconds.
+
+```elixir
+{:ok, own_client} = FerricStore.start_link(url: "ferric://127.0.0.1:6388", client_name: "resizer")
+
+{:ok, _worker} =
+  FerricStore.Queue.Worker.start_link(
+    queue: FerricStore.Queue.new(own_client, "resize"),
+    handler: fn job -> MyApp.Images.thumbnail(job["payload"]) end,
+    claim_opts: [block_ms: 5_000]
+  )
+```
+
+For the lowest delay the server can also send jobs by itself; see
+[Push subscriptions](push.md).
+
+## Jobs with a partition
+
+A worker finds jobs that were made with a `:partition_key` only when it asks for that
+partition, or for all of them:
+
+```elixir
+invoices = FerricStore.Queue.new(client, "invoice")
+
+"OK" = FerricStore.Queue.enqueue(invoices, "inv-1", partition_key: "tenant-a")
+
+[] = FerricStore.Queue.claim(invoices)
+[%{"id" => "inv-1"}] = FerricStore.Queue.claim(invoices, partition_key: :any)
+```
+
+This is the most common reason for a worker that finds nothing. For a
+`FerricStore.Queue.Worker` it goes into `:claim_opts`.
+
+## One at a time, in order
+
+Messages of one conversation must be answered one after the other. Give each conversation a
+partition, and set the state to `:fifo`:
+
+```elixir
+%FerricStore.Flow.PolicySnapshot{} =
+  FerricStore.Flow.policy_set(client, "message", states: %{"queued" => [mode: :fifo]})
+
+messages = FerricStore.Queue.new(client, "message")
+
+"OK" = FerricStore.Queue.enqueue(messages, "m-1", partition_key: "chat-9")
+"OK" = FerricStore.Queue.enqueue(messages, "m-2", partition_key: "chat-9")
+"OK" = FerricStore.Queue.enqueue(messages, "m-3", partition_key: "chat-10")
+
+# The second message of chat-9 waits until the first is done.
+jobs = FerricStore.Queue.claim(messages, limit: 10, partition_key: :any)
+["m-1", "m-3"] = jobs |> Enum.map(& &1["id"]) |> Enum.sort()
+```
+
+A `:fifo` state takes no `:priority`, and needs a partition.
+
+## Take some partitions first
+
+A GPU worker that has a model loaded is quicker with jobs for that model. Make the model the
+partition, and prefer it. This needs ferricstore2 0.2.12 or newer.
+
+```elixir
+renders = FerricStore.Queue.new(client, "render", lease_ms: 300_000)
+
+{:ok, _worker} =
+  FerricStore.Queue.Worker.start_link(
+    queue: renders,
+    handler: fn job -> MyApp.Models.run(job["payload"]) end,
+    batch_size: 1,
+    claim_opts: [
+      partition_key: :any,
+      # Asked before each claim: ["model:flux", ...]
+      prefer_partitions: fn -> MyApp.Models.loaded() end,
+      prefer_window_ms: 60_000
+    ]
+  )
+```
+
+Best first, up to 16 names. When none of them has work, the worker takes what is due longest
+elsewhere. Nothing waits for ever: a job is not passed over for one that fell due
+`:prefer_window_ms` or more after it, a minute unless you say otherwise. A higher priority
+still goes first. A server that does not know
+`:prefer_partitions` refuses the claim, and the worker stops with `{:claim_refused, error}`.
+
+## A loop of your own
+
+`FerricStore.Queue.claim/2` and the functions next to it are what the worker is made of. Use
+them when you need the timing in your own hands:
+
+```elixir
+queue = FerricStore.Queue.new(client, "sms", worker: "sms@" <> to_string(node()))
+"OK" = FerricStore.Queue.enqueue(queue, "sms-1", payload: "your code is 4711")
+
+for job <- FerricStore.Queue.claim(queue, limit: 10) do
+  case MyApp.Mailer.deliver(job["payload"]) do
+    :ok -> FerricStore.Queue.complete(queue, job)
+    {:error, reason} -> FerricStore.Queue.fail(queue, job, error: inspect(reason))
+  end
+end
+```
+
+`FerricStore.Queue.complete_and_claim/3` finishes a batch and takes the next one in a single
+round trip, which is what a very busy worker wants.
+
+## Look at a queue
+
+```elixir
+{:ok, counts} = FerricStore.SDK.Flow.info(client, %{type: "email"})
+{counts["queued"], counts["running"], counts["failed"]}
+```
+
+This counts the jobs made without a partition; add `partition_key:` for the others. To find
+single jobs see [Queries](queries.md), and for alarms see
+[Production](production.md#what-to-watch).
+
+## Before a deploy
+
+Stop a worker with `FerricStore.Queue.Worker.drain/2`, not by stopping its supervisor: that
+kills the handlers in the middle of their work. [Production](production.md#stop-without-losing-time)
+has the few lines it takes.

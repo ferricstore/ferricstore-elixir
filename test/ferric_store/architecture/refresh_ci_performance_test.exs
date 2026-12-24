@@ -291,7 +291,7 @@ defmodule FerricStore.Architecture.RefreshCiPerformanceTest do
   test "CI exercises acknowledged connection responses through the KV benchmark" do
     benchmark = File.read!(Path.expand("../../../bench/kv_benchmark.exs", __DIR__))
     benchmark_docs = File.read!(Path.expand("../../../docs/benchmark.md", __DIR__))
-    testing_docs = File.read!(Path.expand("../../../docs/testing.md", __DIR__))
+    development_docs = File.read!(Path.expand("../../../docs/development.md", __DIR__))
 
     assert benchmark =~ "connect_timeout: 30_000"
     assert benchmark =~ "topology_refresh_timeout: 30_000"
@@ -311,7 +311,7 @@ defmodule FerricStore.Architecture.RefreshCiPerformanceTest do
 
     assert benchmark_docs =~ "--batch 1"
     assert benchmark_docs =~ "--min-throughput 100.0"
-    assert testing_docs =~ "acknowledged response benchmark"
+    assert development_docs =~ "acknowledged response benchmark"
   end
 
   test "the workflow benchmark uses configured deadlines throughout" do

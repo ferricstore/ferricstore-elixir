@@ -1,195 +1,206 @@
-# Configuration
+# Transports and configuration
 
-## URL
+How to reach a server: which transport, how to sign in, TLS, how long to wait, and how many connections. For most
+applications the address and a user are all there is to set.
 
 ```elixir
-{:ok, client} = FerricStore.start_link(url: "ferric://127.0.0.1:6388")
+{:ok, client} =
+  FerricStore.start_link(
+    url: "ferric://127.0.0.1:6388",
+    client_name: "web-1",
+    connect_timeout: 2_000
+  )
+
+"PONG" = FerricStore.ping(client)
 ```
 
-Supported schemes:
+All options go to `FerricStore.start_link/1`, to `FerricStore.SDK.start_link/1`, or next to the module in a
+supervision tree: `{FerricStore, url: "…"}`.
 
-| Scheme | Use |
+## Choose a transport
+
+| URL | Transport | Port unless given |
+| --- | --- | --- |
+| `ferric://host` | native, over TCP | 6388 |
+| `ferrics://host` or `ferric+tls://host` | native, over TLS | 6389 |
+| `https://host` | HTTP over TLS | 443 |
+| `http://host` | HTTP. The SDK does not send a password over it, and servers want one. | 80 |
+
+**Take the native transport** when you can. It is faster, answers waiting claims at once, and can do everything.
+
+Take HTTP where only HTTPS gets through, or where a process lives for one request, as in a serverless function. It
+cannot do what needs a connection of its own: Pub/Sub, [push subscriptions](push.md), events, and the commands `AUTH`, `CLIENT`,
+`MULTI` and `WATCH`. Those return an error without asking the server. The server must have its HTTP port switched on, with `FERRICSTORE_HTTP_ENABLED`.
+
+## Sign in
+
+A FerricStore server asks for a password as soon as it has a user with one, and lets nobody but its own machine in
+before that. A ferricstore2 server asks when it has a user with a password.
+
+```elixir
+FerricStore.start_link(
+  url: "ferrics://store.internal",
+  username: "mailer",
+  password: System.fetch_env!("STORE_PASSWORD")
+)
+```
+
+The native transport also takes both in the URL, `ferrics://mailer:secret@store.internal`. Special characters are
+written as in any URL, for example `%40` for `@`. With a wrong password `start_link` returns `{:error, {:auth, details}}`.
+
+Give each application a user that may do only what it needs. `FerricStore.SDK.Management.set_user/4` makes one:
+
+```elixir
+# Everything but administration, and only what starts with "mail:".
+password = System.fetch_env!("MAILER_PASSWORD")
+rules = ["on", ">" <> password, "+@all", "-@admin", "-@dangerous", "~mail:*"]
+
+FerricStore.SDK.Management.set_user(client, "mailer", rules)
+```
+
+The pattern `~mail:*` is about keys, and about the partitions of Flows, or their ids when they have no partition. A claim that names no
+partition looks everywhere, so a user with such a pattern has to name one.
+
+> #### The first user locks the door {: .warning}
+>
+> From the moment that a server has a user with a password, every new connection must sign in, those of your other
+> applications too. Give all of them their users before you make the first one.
+
+Send passwords over TLS only. On the native transport the password goes over the line as it is.
+
+## TLS
+
+`ferrics://` and `https://` check the certificate of the server against the authorities of your operating system, and its name
+against the host in the URL. For a certificate of your own authority, say where that is:
+
+```elixir
+FerricStore.start_link(
+  url: "ferrics://store.internal:6389",
+  cacertfile: "/etc/ssl/store-ca.pem"
+)
+```
+
+| Option (native) | |
 | --- | --- |
-| `ferric://` | Plain TCP, local/dev/private network. |
-| `ferrics://` | TLS TCP. |
-| `ferric+tls://` | TLS TCP alias for topology-aware clients. |
+| `:cacertfile`, `:cacerts` | The authority that signed the certificate, as a file or as decoded certificates. |
+| `:server_name` | The name in the certificate, when it is not the host of the URL. |
+| `:tls` | `true` for TLS together with `:seeds`. |
+| `:verify` | `false` accepts every certificate. Only for a test on your own machine: anybody in between can then read along. |
 
-When the port is omitted, the SDK uses `6388` for plain TCP and `6389` for
-TLS. Percent-encoded usernames and passwords are decoded before `AUTH`.
-
-Credentials can be passed in the URL when server ACL/auth is enabled:
+HTTP connections are shared by all clients of the application, so their authority is set in its configuration:
 
 ```elixir
-{:ok, client} = FerricStore.start_link(
-  url: "ferrics://app_user:secret@ferricstore.service:6389"
-)
+import Config
+
+config :ferricstore_sdk,
+  http_pool_transport_options: [verify: :verify_peer, cacertfile: "/etc/ssl/store-ca.pem"]
 ```
 
-## Timeouts
+## How long to wait
 
-Client calls accept `timeout` where the SDK exposes request options:
-
-```elixir
-FerricStore.Flow.claim_due(client, "email",
-  state: "queued",
-  worker: "worker-1",
-  limit: 100,
-  timeout: 10_000
-)
-```
-
-Use larger timeouts for commands that intentionally wait, such as blocking
-claims. Data requests also carry an absolute `deadline_ms`, so work that has
-already timed out at the caller is not left running indefinitely on the server.
-Finite request and connection timers must be between `0` and `4294967295`
-milliseconds (`heartbeat_interval` and `topology_refresh_timeout` must be
-positive). Use `:infinity` where the option explicitly supports an unbounded
-timeout; invalid values fail locally instead of reaching a timer process.
-
-Socket writes have a separate finite `send_timeout` (default `5000` ms). Set it
-to a non-negative integer when a deployment needs a different bound;
-`:infinity` is intentionally rejected. If a peer stops reading, the timed-out
-write closes that socket so queued requests fail or retry through the normal
-transport policy instead of leaving an encoder blocked indefinitely.
-
-## Multiplexing
-
-One topology coordinator owns a bounded set of native connections and
-multiplexes requests by request id. Connections are keyed by endpoint, TLS
-identity, and operational limits, so incompatible policies are never mixed.
+Every function takes `:timeout`, in milliseconds. It is 5,000 unless you say otherwise.
 
 ```elixir
-{:ok, client} = FerricStore.start_link(url: url)
-```
-
-Create more client processes only after profiling shows the coordinator or
-connection set is the bottleneck.
-
-Admission and request/response memory are bounded. The client accepts
-`max_request_bytes` (default 16 MiB), `max_frame_bytes`,
-`max_response_bytes`, per-connection `max_in_flight`, and coordinator-wide
-`max_pending_requests`. Oversized requests are
-rejected before the encoded body is flattened or sent. Requests above an
-admission limit fail immediately with a backpressure error instead of waiting
-past their deadline.
-
-`max_response_bytes` limits one logical response. `max_response_buffer_bytes`
-limits the combined bytes retained by all incomplete responses on a socket and
-defaults to `max_response_bytes`. Multi-shard calls use
-`max_group_concurrency` (default `32`) for both connection setup and requests.
-`max_batch_items` (default `100000`) bounds one batch, `max_connecting`
-(default `32`) bounds simultaneous establishment, and `max_connections`
-(default `64`) caps active, retiring, and connecting sessions across all
-endpoint policy profiles. `connections_per_endpoint` (default `2`) bounds the
-session pool for one endpoint. A second session is opened on demand when every
-existing session is busy, avoiding encoder and socket head-of-line blocking
-without adding an idle connection for sequential workloads. Capacity exhaustion
-returns `:connection_backpressure`. A timed-out attempt with no remaining
-waiters is cancelled together with its half-open connection.
-
-Pipelines are admitted twice: a client safety ceiling prevents unbounded local
-preprocessing, then the selected connection enforces the server-advertised
-`max_pipeline_commands` before constructing the wire payload.
-
-Native typed and compact response collections are capped at 100000 decoded
-items. This also covers count-only compact responses, whose declared item count
-is not otherwise constrained by response bytes.
-
-Unsolicited chunked server frames are bounded independently on every connection.
-Use `max_server_chunk_streams`, `max_server_chunk_bytes`, and
-`server_chunk_timeout` to tighten the defaults for untrusted networks. The
-defaults allow 64 incomplete streams, cap their combined payload at
-`max_response_bytes`, and expire them after 30 seconds.
-
-## Server events and draining
-
-The topology-aware client can subscribe to request-id-zero server events:
-
-```elixir
-{:ok, _} = FerricStore.SDK.subscribe_events(client, ["FLOW_WAKE"])
-
-case FerricStore.SDK.await_event(client, 5_000) do
-  {:ok, %{name: "EVENT", value: value}} -> handle_event(value)
-  nil -> :timeout
+# Better no answer than one after half a second.
+case FerricStore.Flow.get(client, "order-1001", timeout: 500) do
+  {:error, %FerricStore.Error{raw: :timeout}} -> :unknown
+  nil -> :no_such_order
+  flow -> flow["state"]
 end
 ```
 
-Event messages are tagged as `{:ferricstore_event, client, event}`. Passing the
-client to `await_event/2` lets one subscriber safely consume events from several
-clients without confusing their sources.
+A claim with `:block_ms` waits that much longer by itself. After a `:timeout` you do not know whether a write happened; [Retries](retries.md#errors-that-a-call-returns) says what is safe to
+repeat. The server learns of the limit too, and does not start on a request whose caller has given up.
 
-`GOAWAY` is delivered to subscribers, drains the affected connection, and the
-client automatically establishes a fresh connection and replays the active
-event set. `drain_timeout` (default 5 seconds) bounds how long in-flight work can
-keep a retiring socket alive; requests still pending at that deadline fail with
-`:connection_drained`. Retiring sockets continue to consume `max_connections`
-capacity until they exit. Subscriptions are reference-counted across local
-subscriber processes. Use `unsubscribe_events/3` when a subscriber no longer
-needs events; subscriber processes are also monitored and removed automatically
-when they exit.
+| Option of the client | Unless given | |
+| --- | --- | --- |
+| `:connect_timeout` | `5_000` | to open a connection |
+| `:send_timeout` | `5_000` | to hand a request to the network. A server that stops reading loses the connection. |
+| `:topology_refresh_timeout` | `5_000` | to learn the nodes of the cluster, at the start too |
+| `:heartbeat_interval` | `30_000` | a sign of life on an idle connection, or `:infinity` for none |
+| `:heartbeat_timeout` | `5_000` | how long that may stay unanswered |
+| `:drain_timeout` | `5_000` | what open requests get when a server that stops asks the client to go |
 
-Native connections send an idle heartbeat every 30 seconds. Configure
-`heartbeat_interval` and `heartbeat_timeout`, or set the interval to
-`:infinity` to disable heartbeats. Topology refreshes have one total
-`topology_refresh_timeout` (default 5 seconds) and examine at most
-`max_refresh_candidates` endpoints (default 32). The same total deadline covers
-initial STARTUP/AUTH/SHARDS bootstrap and endpoint validation. User-provided
-`endpoint_validator` callbacks run outside the client coordinator, so a slow or
-failing validator cannot stall or terminate unrelated client traffic.
+## Connections and limits
 
-`endpoint_policy` defaults to `:seed_hosts`. It permits learned endpoints on a
-configured seed or `trusted_hosts` host. Use `:none` to permit only exact seed
-transport identities, `{:allow_hosts, hosts}` for an explicit host list, or
-`:any` only on a fully trusted network. Host collections must be proper lists;
-scalar compatibility forms are rejected. Configured seeds must fit within
-`max_refresh_candidates`, so no fallback is silently ignored.
+**One client serves the whole application.** Requests of all processes share its connections, and thousands a second fit through.
+There is one reason for a second client: a claim that waits at the server, with `:block_ms`, can hold up others behind it. So
+[a worker that waits](queues.md#wait-for-work-without-asking-again-and-again) gets its own.
 
-## Lanes
+| Option | Unless given | Above it |
+| --- | --- | --- |
+| `:connections_per_endpoint` | `2` | The second one opens when the first is busy. Requests share them. |
+| `:max_in_flight` | `256` | requests without an answer on one connection; then `:connection_backpressure` |
+| `:max_connections` | `64` | connections to all nodes together |
+| `:max_request_bytes` | 16 MiB | the request is refused before it is sent |
+| `:max_response_bytes` | 64 MiB | the answer is an error |
+| `:max_batch_items` | `100_000` | items of one call |
+| `:warm_connections` | off | `true` opens the connections at the start and not with the first request |
 
-Advanced calls can pass `lane_id`:
+These protect your application. When you meet `:connection_backpressure`, look for a loop that starts a process for each item
+before you raise the number.
 
-```elixir
-request =
-  FerricStore.async_native(
-    client,
-    FerricStore.Protocol.opcode(:get),
-    %{"key" => "k"},
-    lane_id: 2
-  )
+There are more, for clusters in networks that you do not trust: `:max_frame_bytes`, `:max_response_buffer_bytes`,
+`:max_in_flight_per_lane`, `:max_pending_requests`, `:max_connecting`, `:max_server_chunk_streams`, `:max_server_chunk_bytes`,
+`:server_chunk_timeout`, `:max_event_subscribers`, `:max_event_queue` and `:max_refresh_candidates`. A server that behaves never
+reaches them.
 
-"value" = FerricStore.await(request)
-```
+## Clusters
 
-Async calls return an owner-bound `FerricStore.AsyncRequest`. Awaiting from a
-different process is rejected, an await timeout cancels the underlying request,
-and `FerricStore.cancel_async/1` provides explicit cancellation. Submission is
-synchronously admitted by the coordinator before the handle is returned, so a
-producer cannot create an unbounded cast backlog. Most
-application code should ignore lanes and let the SDK default work.
-
-## TLS verification
-
-For `ferrics://`, the SDK uses Erlang `:ssl` with peer verification enabled by
-default. For local development against a test listener, verification can be
-disabled:
+Give one address, or several in case that one is down. The client learns the others from the first that answers, sends each
+request to the node that has the data, and follows when that changes:
 
 ```elixir
-{:ok, client} = FerricStore.start_link(
-  url: "ferrics://ferricstore.service:6389",
-  verify: false
+FerricStore.start_link(
+  seeds: [{"store-1.internal", 6389}, {"store-2.internal", 6389}],
+  tls: true,
+  trusted_hosts: ["store-3.internal"]
 )
 ```
 
-Keep verification enabled in production. Hostname verification and SNI use the
-URL host by default. Private PKI deployments can pass `cacertfile` or `cacerts`;
-pass `server_name` when the advertised IP or hostname differs from the
-certificate identity.
+`:endpoint_policy` says which of the learned addresses it may connect to:
+
+| Value | Connects to |
+| --- | --- |
+| `:seed_hosts` | the hosts that you named in `:url`, `:seeds` and `:trusted_hosts`. This is what happens unless you choose. |
+| `:any` | every address that the cluster names. For a network that you trust, where nodes come and go. |
+| `{:allow_hosts, hosts}` | these hosts |
+| `:none` | exactly the addresses that you gave, port included |
+
+So a client with one seed and nothing else does not use the other nodes of the cluster. If requests fail with an error about an endpoint
+that is not allowed, that is why. `:endpoint_validator` takes a function of your own for the same decision.
+
+A server in a container or behind a NAT must tell clients an address that they can reach; see
+[Troubleshooting](troubleshooting.md#the-client-connects-and-then-every-request-fails).
+
+## HTTP
+
+Both servers want a user with every HTTP request, also when the native port asks for none:
+
+```elixir
+FerricStore.start_link(
+  url: "https://store.example.com",
+  username: "mailer",
+  password: System.fetch_env!("STORE_PASSWORD"),
+  http2: true
+)
+```
+
+| Option | Unless given | |
+| --- | --- | --- |
+| `:username`, `:password` | none | need `https://`. They cannot stand in the URL. |
+| `:bearer_token` | none | instead of a user, for a proxy in front that checks it |
+| `:headers` | none | more headers for each request |
+| `:timeout` | `30_000` | for the whole request, or `:infinity`. Each function's own `:timeout` comes first, and that is 5,000. |
+| `:http2` | `false` | `true` sends all requests over one connection |
+| `:max_connections` | `1` | connections with HTTP/1.1. Raise it to the number of calls that you make at the same time. |
+| `:max_concurrent_requests` | as `:max_connections`, or 100 with HTTP/2 | |
+| `:max_batch_items` | `1_000` | commands in one request |
+| `:max_request_bytes` | 1 MiB | less than the native 16 MiB. For large payloads raise it, and `FERRICSTORE_HTTP_MAX_BODY_BYTES` of the server too. |
+| `:max_response_bytes` | 16 MiB | |
+
+A [pipeline](key-value.md#several-keys-at-once) becomes one HTTP request. Redirects are followed, with the sign-in, so use only addresses that you trust.
 
 ## Codecs
 
-Use `FerricStore.Codec.Raw` for maximum simplicity and cross-language bytes.
-Use `FerricStore.Codec.Term` only when all producers/workers are Elixir.
-
-```elixir
-queue = FerricStore.Queue.new(client, "email", codec: FerricStore.Codec.Raw)
-```
+How your values become bytes is not a matter of the client. A queue or a workflow has its codec; see [Codecs](data.md#codecs).

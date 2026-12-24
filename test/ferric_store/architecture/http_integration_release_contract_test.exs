@@ -43,9 +43,9 @@ defmodule FerricStore.Architecture.HTTPIntegrationReleaseContractTest do
     assert File.read!("mix.exs") =~ ~s({:bandit, "~> 1.13", only: :test})
     refute File.read!("mix.lock") =~ ~s("cowlib":)
 
-    readme = File.read!("README.md")
-    assert readme =~ "test_http_integration.sh"
-    assert readme =~ "FERRICSTORE_CA_FILE"
+    development_docs = File.read!("docs/development.md")
+    assert development_docs =~ "test_http_integration.sh"
+    assert development_docs =~ "FERRICSTORE_CA_FILE"
   end
 
   test "release publication is guarded by tag-version identity and Hex immutability" do

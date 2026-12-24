@@ -1,91 +1,67 @@
-# Production Readiness
+# Production
 
-## Deployment shape
+What to settle before real work depends on it: how the parts are laid out, how a deploy does not lose
+time, what to watch, and what to do when the server is busy.
 
-Use producers and workers as separate services.
+```elixir
+{:ok, client} =
+  FerricStore.start_link(url: "ferric://127.0.0.1:6388", client_name: "mailer-1")
+
+emails = FerricStore.Queue.new(client, "email", lease_ms: 60_000)
+
+{:ok, worker} =
+  FerricStore.Queue.Worker.start_link(
+    queue: emails,
+    handler: fn job -> MyApp.Mailer.deliver(job["payload"]) end,
+    concurrency: 8,
+    claim_opts: [block_ms: 5_000]
+  )
+
+# Before a deploy: finish what runs, hand back the rest.
+{:ok, %{released: _released, timed_out: false}} =
+  FerricStore.Queue.Worker.drain(worker, timeout: 25_000, reason: "deploy")
+```
+
+## A checklist
+
+  * The producers and the workers are separate services, or at least separate supervisors.
+  * One client for each application, under its supervisor. Not one for each request.
+  * One more for each worker that waits with `:block_ms`; see
+    [why](queues.md#wait-for-work-without-asking-again-and-again).
+  * The connection uses `ferrics://` or `https://`, and a user of its own; see
+    [Sign in](configuration.md#sign-in).
+  * Every lease is longer than the longest job; see [Size the lease](queues.md#size-the-lease).
+  * Every handler can run twice; see [Safe to repeat](retries.md#safe-to-repeat).
+  * Every type has a retry policy that somebody chose, and a state for what a person must look at.
+  * Workers are drained before a deploy.
+  * Somebody is told when work waits too long, or fails.
+  * The data directory of the server is backed up, and somebody has restored it once.
+
+## Producers and workers
 
 ```text
-Phoenix/API/serverless producer -> FerricStore -> supervised worker service
+web application, cron, serverless  ->  server  ->  worker service
+        makes Flows                               does the work
 ```
 
-Producers create work and return. Workers claim due work and complete,
-transition, retry, or fail it.
+A web request makes the Flow and returns. The worker runs somewhere that lives long, not inside a request.
+The two share nothing but the name of the type and the form of the payload.
 
-## Idempotency
+**Jobs outlive a deploy.** When the new workers start, jobs of the old version still wait. So a worker must
+understand the payloads that the version before it wrote.
 
-Handlers must be idempotent. A worker can crash after an external side effect
-but before completing the flow, then another worker can reclaim the lease.
+## Stop without losing time
 
-Recommended pattern:
+A worker that is killed loses no work: its leases end, and others take over. But that takes as long as the
+lease, and the killed handlers have worked for nothing. `drain/2` avoids both, with ferricstore2 0.2.11 or
+newer:
 
-- Use `flow_id` and state name as external idempotency keys.
-- Keep side-effect outputs as named values.
-- Do not blindly override named values on retry.
-- Pass `partition_key`, `lease_token`, and `fencing_token` from the claimed job.
+  * Jobs whose handler has not started go back at once.
+  * Handlers that run may go on until `:timeout`. Then they are stopped and their jobs go back too.
+  * No attempt is spent. The `:reason` is kept in the history.
 
-## Leases
-
-Set `lease_ms` above handler p99 plus margin.
-
-```elixir
-queue = FerricStore.Queue.new(client, "email",
-  worker: "email-worker",
-  lease_ms: 60_000
-)
-```
-
-If work routinely exceeds the lease, split it into smaller states or add a
-server-side lease extension flow through `FerricStore.command/4` until the SDK
-has a dedicated helper.
-
-## Partition keys
-
-Use partition keys when you need ordering or locality.
-
-```elixir
-FerricStore.Flow.create(client, "order-1",
-  type: "order",
-  partition_key: "tenant-a:order-1"
-)
-```
-
-If you omit `partition_key`, FerricStore auto-buckets Flow records for spread.
-Always pass the returned `partition_key` from claimed jobs into mutation calls.
-
-## Backpressure
-
-FerricStore can reject writes under overload. Treat overload errors as a signal
-to slow producers, not as normal application failure.
-
-Producer policy:
-
-- Retry with bounded exponential backoff.
-- Cap in-flight creates.
-- Prefer batch create paths for bursts.
-- Monitor rejection rate.
-
-## Payload hydration caps
-
-Avoid unbounded reads of large values.
-
-```elixir
-FerricStore.Flow.get(client, "flow-1",
-  payload: true,
-  payload_max_bytes: 64 * 1024
-)
-
-FerricStore.Flow.value_mget(client, [ref], max_bytes: 64 * 1024)
-```
-
-## Graceful shutdown
-
-Worker services should stop claiming new jobs before shutdown and allow current
-handlers to finish. If a worker is killed, leases eventually expire and work can
-be reclaimed.
-
-With ferricstore2 0.2.11 or newer, `drain/2` of `FerricStore.Queue.Worker` and
-`FerricStore.Workflow.Worker` finishes what it can and hands the rest back at
-once, with no attempt spent. Drain before the supervision tree stops:
+**A supervisor that stops does not drain.** It kills the handlers. So drain in `prep_stop`, which runs before
+the supervision tree goes down:
 
 ```elixir
 def prep_stop(state) do
@@ -100,23 +76,106 @@ def prep_stop(state) do
 end
 ```
 
-- Jobs whose handler has not started are released right away. Running handlers
-  go on until `:timeout`, then they are stopped and their jobs released. Give
-  the platform's own stop timeout a little more than that.
-- The result, `{:ok, %{released: n, timed_out: handlers_stopped?}}`, counts what
-  another worker can claim now.
-- A drained worker stays alive and idle until its supervisor stops it.
-- A Flow released more than 100 times without moving on is treated as a retry.
-  Set `max_releases` with `FerricStore.Flow.policy_set/3` to change that.
+`MyApp.Workers` is the supervisor that holds the `FerricStore.Queue.Worker` and
+`FerricStore.Workflow.Worker` processes. Give the platform's own stop timeout a little more than the 25
+seconds, 45 in this example: Kubernetes calls it `terminationGracePeriodSeconds`, and waits 30 unless told
+otherwise.
 
-## Observability
+A drained worker stays alive and idle until its supervisor stops it. A Flow that was released more than 100
+times without moving on is treated as a retry from then on; `:max_releases` in its policy changes that.
 
-Track at least:
+## When the server is busy
 
-- create success/error counts
-- claim count and empty claim count
-- handler latency
-- complete/retry/fail counts
-- stale lease errors
-- overload errors
-- value hydration omissions
+A server that has too much to do, or whose memory or disk is nearly full, refuses new Flows and says so. It
+goes on with everything that finishes the ones it has. The client waits as long as the server asks and tries once
+more. If the server is still busy, you get the error `{:retry_failed, first, last}` with the reason of each try.
+Nothing was done then. Treat it as a sign to slow down, not as a failure:
+
+```elixir
+defmodule MyApp.Producer do
+  def enqueue(queue, id, payload, tries \\ 5) do
+    case FerricStore.Queue.enqueue(queue, id, payload: payload, idempotent: true) do
+      "OK" ->
+        :ok
+
+      {:error, %FerricStore.Error{raw: {:retry_failed, _first, {:busy, _details}}}} when tries > 0 ->
+        # Longer each time: 1, 2, 4, 8 and 16 seconds.
+        Process.sleep(1_000 * 2 ** (5 - tries))
+        enqueue(queue, id, payload, tries - 1)
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+end
+
+emails = FerricStore.Queue.new(client, "newsletter")
+:ok = MyApp.Producer.enqueue(emails, "news-1", "ann@example.com")
+```
+
+Call it from a process that may wait, not from a web request; there, say that you are busy too.
+
+For many jobs at once use `enqueue_many`, some hundred at a time: one request in place of hundreds. Do not start
+a process for each job without a limit; the client refuses with `:connection_backpressure` when more than 256
+requests wait on a connection.
+
+## What to watch
+
+**How long work waits.** This one number tells of dead workers, of too few of them, and of a type that nobody
+claims. ferricstore2 reports it on its metrics page as `ferricstore_oldest_due_age_seconds`. Set
+`FERRICSTORE_HEALTH_PORT` on the server, and `GET /metrics` on that port answers in the text that Prometheus reads.
+Others from the same page: `ferricstore_ready`, `ferricstore_short_of` (`1` while new Flows are refused),
+`ferricstore_busy_refusals_total` and `ferricstore_backup_failing`.
+
+**How many wait, run and have failed**, for one type. From the application:
+
+```elixir
+emails = FerricStore.Queue.new(client, "digest")
+"OK" = FerricStore.Queue.enqueue(emails, "digest-1")
+
+{:ok, counts} = FerricStore.SDK.Flow.info(client, %{type: "digest"})
+%{waiting: counts["queued"], running: counts["running"], failed: counts["failed"]}
+```
+
+This counts the Flows without a partition; for the others add `partition_key:`.
+
+**What your handlers do.** The SDK sends no telemetry events of its own. Measure in the handler:
+
+```elixir
+def measured(name, handler) do
+  fn job ->
+    :telemetry.span([:my_app, :job], %{type: name, attempts: job["attempts"]}, fn ->
+      result = handler.(job)
+      {result, %{type: name}}
+    end)
+  end
+end
+```
+
+Watch the longest handler time against the lease. When jobs come close to it, they will soon be done twice.
+
+**What gave up.** Let Flows that ran out of attempts go to a state with a name, such as `"needs_help"`
+(`:exhausted_to`, see [Retries](retries.md)), and look at it every day.
+
+**What got stuck.** `FerricStore.Flow.stuck/3` lists Flows whose lease ended long ago and that nobody took over.
+
+## Is it healthy?
+
+```elixir
+healthy? = FerricStore.SDK.ping(client, "PONG", timeout: 1_000) == {:ok, "PONG"}
+```
+
+Use it to say whether *this* machine can do its work, and not to restart it: a server that is away for a minute does
+not get better when all your applications restart. The client connects again by itself.
+
+## Partitions and speed
+
+The server spreads Flows over shards by their partition, or by their id when they have none. Work of one partition is
+all on one shard. So do not put everything into one partition, unless it must be done in order. A partition for
+each customer or each order is good; one named `"all"` is not.
+
+## Versions
+
+Upgrade the server first, then the SDK. A function that needs a newer server says so in its description, and an older
+one answers with an error. `FerricStore.server_version_requirement/0` returns the FerricStore versions that this SDK is
+made for.

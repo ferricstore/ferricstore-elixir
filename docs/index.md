@@ -1,42 +1,59 @@
-# FerricStore Elixir SDK Documentation
+# FerricStore Elixir SDK: guides
 
-Start here if you are using FerricStore from Elixir.
+FerricStore keeps work and data on disk, so that neither is lost when a process or a machine is. This SDK lets an Elixir application
+put work in, do it, and look at it.
 
-## Read first
+New here? Read the [quickstart](quickstart.md), then the [concepts](concepts.md). After that, go to the guide for your problem.
 
-- [Quickstart](quickstart.md): install, start Docker, create queue/workflow work.
-- [Client API](client.md): what each module exposes today.
-- [Workflow and queue APIs](workflow.md): durable queues and explicit state machines.
-- [Data, attributes, and value refs](data.md): payload, indexed attributes, named values.
-- [Use cases](use-cases.md): sagas, IoT fanout, AI orchestration, batch imports.
-- [Web and serverless usage](web.md): Phoenix/API producers and worker services.
+## Begin
 
-## Production
+  * [Quickstart](quickstart.md) - from nothing to a working queue and a first workflow, in ten minutes.
+  * [Concepts](concepts.md) - Flow, type, state, partition, lease, tokens, attempts, priority.
 
-- [Configuration](configuration.md): URLs, TLS, auth, timeouts, codecs.
-- [Production readiness](production.md): deployment shape, leases, shutdown, idempotency.
-- [Testing](testing.md): unit tests, Docker integration, fake clients.
-- [Troubleshooting](troubleshooting.md): common errors and fixes.
+## Do work
 
-## Maintainers
+  * [Queues and workers](queues.md) - jobs that are one step: e-mails, thumbnails, imports.
+  * [Workflows and states](workflow.md) - work with several steps, that waits or must go on after a crash.
+  * [Retries and errors](retries.md) - what to do when work fails, and how to make it safe to repeat.
+  * [Payloads, values and attributes](data.md) - what to store with a Flow, large content, codecs.
+  * [Children](children.md) - split work up and wait for all parts.
+  * [Signals](signals.md) - wait for something from outside: a payment, a person, a device.
+  * [Schedules](schedules.md) - every night, every five minutes, once next week.
+  * [Limits, budgets and approvals](governance.md) - how many at once, how much money, who must agree, and what if the other side is down.
+  * [Push subscriptions](push.md) - have the server send the work, for the lowest delay.
+  * [Queries](queries.md) - find Flows by state, customer or time, and count them.
+  * [History](history.md) - what happened to a Flow, and going back to an earlier point.
+  * [Use cases](use-cases.md) - whole programs: an order, a model call, an import, devices, reminders.
+  * [Web applications and serverless](web.md) - Phoenix and functions that live for one request.
 
-- [Benchmark notes](benchmark.md): local source-server benchmark shapes and results.
-- [Development checks](development.md): quality gates, architecture tests, release checks.
+## Keep data
 
-## Current SDK scope
+  * [Key-value stores](key-value.md) - keys, hashes, lists, sets, locks, rate limits, caches, Pub/Sub. FerricStore server only.
 
-The Elixir SDK is native-protocol first. It exposes:
+## Connect
 
-| Area | Modules |
-| --- | --- |
-| Connection and KV | `FerricStore`, `FerricStore.Client`, `FerricStore.Protocol` |
-| Topology-aware SDK | `FerricStore.SDK`, `FerricStore.SDK.KV`, `FerricStore.SDK.Flow` |
-| Management helpers | `FerricStore.SDK.Management` |
-| Flow commands | `FerricStore.Flow` |
-| Queue helper | `FerricStore.Queue` |
-| Workflow helper | `FerricStore.Workflow` |
-| Codecs | `FerricStore.Codec.Raw`, `FerricStore.Codec.Term` |
+  * [The client and its modules](client.md) - which module for what, results, raw commands, administration.
+  * [Transports and configuration](configuration.md) - addresses, sign-in, TLS, timeouts, connections, HTTP.
+  * [An embedded node](embedded.md) - the server as a child process of your application.
 
-The Python SDK currently has a richer worker runtime and more governance/admin
-helpers. The Elixir SDK focuses on the current stable native protocol surface and
-keeps unsupported server commands available through `FerricStore.command/4`.
+## Run it
+
+  * [Production](production.md) - a checklist, deploys without lost time, what to watch.
+  * [Testing your application](testing.md) - handlers without a server, a real node in the test run, a clock that you move.
+  * [Troubleshooting](troubleshooting.md) - by what you see.
+
+## Two servers
+
+| | ferricstore2 | FerricStore |
+| --- | --- | --- |
+| Flows: queues, workflows, queries, schedules, limits | yes | yes |
+| Keys, hashes, lists, sets, locks, Pub/Sub | no | yes |
+| Inside your application | yes, [embedded](embedded.md) | no |
+| Handing work back without an attempt, `drain/2` | yes, from 0.2.11 | no |
+
+The functions are the same for both. Where a function needs one of them, or a newer version, its description says so.
+
+## For those who work on the SDK
+
+  * [Development](development.md) - checks, tests against real servers, rules of the code.
+  * [Benchmarks](benchmark.md) - how speed is measured.

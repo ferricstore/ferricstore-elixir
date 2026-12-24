@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Documentation: every public module, function, type, callback and struct field has a
+  description, and every function and module an example. New guides for concepts, queues,
+  retries, children, signals, schedules, limits and approvals, push subscriptions, queries,
+  history, key-value stores and an embedded node; the others were rewritten, and the README
+  is now a short front page. The tests fail when a public item has no description or an
+  example does not compile, and run the examples against real servers. No code changed.
+
 ## 0.21.0 - 2026-12-24
 
 - Implemented `Exception.message/1` on `FerricStore.Flow.QueryError` to format
