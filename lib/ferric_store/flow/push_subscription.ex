@@ -1,13 +1,52 @@
 defmodule FerricStore.Flow.PushSubscription do
   @moduledoc """
-  Credit-based Flow push subscription (ADR-037) over a dedicated native connection.
+  Receives Flows that the server sends as they become due, in place of asking for them.
 
-  Start with `FerricStore.Flow.open_push_subscription/3`, receive job batches with
-  `recv/2`, replenish credits with `grant_credits/3` (defaulting to zero-RTT
-  `FLAG_NO_REPLY`), and tear down cleanly with `close/2`. Opening one on a server that
-  does not advertise `flow_push_batch_v1` returns `{:error, :flow_push_unsupported}`, and
-  one with `:prefer_partitions` on a server before ferricstore2 0.2.12
-  `{:error, :claim_preference_unsupported}`.
+  Use it for a worker that must start the moment work comes in. `FerricStore.Queue.Worker`
+  with `mode: :push` does the whole loop for you; use this module for a loop of your own.
+
+      alias FerricStore.Flow.PushSubscription
+
+      {:ok, subscription} =
+        FerricStore.Flow.open_push_subscription(url, "thumbnail", worker: "w1", max_batch: 16)
+
+      {:ok, jobs} = PushSubscription.recv(subscription)
+
+      FerricStore.Flow.complete_many(client, jobs)
+
+      # Ready for as many again.
+      :ok = PushSubscription.grant_credits(subscription, length(jobs))
+
+      :ok = PushSubscription.close(subscription)
+
+  Pushed jobs are leased, like claimed ones: finish them with the functions of
+  `FerricStore.Flow` before the lease ends. They come without payloads; read those with
+  `FerricStore.Flow.get/3`.
+
+  ## Credits
+
+  A credit is room for one job. The server sends jobs until the credits are used up, and
+  then waits. So give back as many as you finished. A worker that gives none back gets no
+  more work, which is how it keeps from being flooded.
+
+  ## Closing
+
+  > #### Close it, do not let it die {: .warning}
+  >
+  > A subscription has a connection of its own. If the process that opened it crashes, or a
+  > supervisor ends it, that connection stays open: the server goes on sending jobs until
+  > the credits are used up, and each of them waits for its lease to end. Call `close/2`, or
+  > `drain/2` to get the jobs that you have not received yet.
+
+  Works over the native protocol only, `ferric://` and `ferrics://`, with a server that can
+  push; otherwise opening it returns `{:error, :flow_push_unsupported}`.
+
+  ## Fields
+
+  The struct is the state of the process, and is only of use in a debugger: `:conn` and
+  `:conn_ref` are its connection, `:subscription_id` and `:codec` its options, `:queue` the
+  jobs that nobody received yet, `:waiters` the callers of `recv/2`, `:closed` and
+  `:terminal_error` whether and why it ended.
   """
 
   use GenServer
@@ -31,10 +70,71 @@ defmodule FerricStore.Flow.PushSubscription do
     terminal_error: nil
   ]
 
+  @doc """
+  Opens a subscription, linked to the calling process.
+  `FerricStore.Flow.open_push_subscription/3` is the same.
+
+  `target` is a URL, or the options of `FerricStore.start_link/1` as a keyword list or map; not
+  a client. `type` is the type of the Flows.
+
+  ## Options
+
+    * `:worker` - your name. It is shown as the owner of the jobs. Required.
+    * `:initial_credits` - how many jobs the server may send before you give credits, up to
+      100,000, `64` unless given.
+    * `:max_batch` - how many jobs come at most in one batch, up to 10,000, `16` unless
+      given.
+    * `:lease_ms` - how long you hold a job, `30_000` unless given. It starts when the
+      server sends the job, so count the time that it waits here too.
+    * `:state`, `:partition_key`, `:partition_keys`, `:priority`, `:reclaim_expired`,
+      `:reclaim_ratio`, `:prefer_partitions`, `:prefer_window_ms` - which Flows, as in
+      `FerricStore.Flow.claim_due/3`.
+    * `:include_state` - `true` adds `"run_state"` to each job.
+    * `:include_attributes` - `true` adds `"attributes"`.
+    * `:codec` - for the attributes and values of the jobs, `FerricStore.Codec.Raw` unless
+      given.
+    * `:subscription_id` - a number for this subscription on its connection, `1` unless
+      given; leave it out.
+    * `:timeout` - milliseconds for connecting and subscribing, `5_000` unless given.
+
+  Returns `{:ok, subscription}`, or `{:error, reason}`:
+
+    * `:flow_push_unsupported` - this server cannot push. Claim with `:block_ms` instead.
+    * `:claim_preference_unsupported` - `:prefer_partitions` needs ferricstore2 0.2.12 or newer.
+    * `{:invalid_url_scheme, scheme}` - HTTP cannot push.
+    * `{:invalid_push_subscription_params, values}` - `:subscription_id`,
+      `:initial_credits` or `:max_batch` is not a number that fits.
+
+  ## Examples
+
+      {:ok, subscription} =
+        FerricStore.Flow.PushSubscription.start_link(url, "thumbnail",
+          worker: "w1",
+          lease_ms: 60_000,
+          initial_credits: 32
+        )
+  """
   @spec start_link(binary() | keyword() | map(), binary(), keyword()) :: GenServer.on_start()
   def start_link(target, type, opts \\ []) when is_list(opts),
     do: GenServer.start_link(__MODULE__, {target, type, opts})
 
+  @doc """
+  Waits for the next batch of jobs.
+
+  Waits up to `timeout` milliseconds, `5_000` unless given, or `:infinity`. `0` looks only
+  at what is there already.
+
+  Returns `{:ok, jobs}`, a list of maps with `"id"`, `"partition_key"`, `"lease_token"` and
+  `"fencing_token"`; `{:error, :timeout}` when nothing came; and `{:error, :closed}` or
+  another reason when the subscription ended.
+
+  ## Examples
+
+      case FerricStore.Flow.PushSubscription.recv(subscription, 1_000) do
+        {:ok, jobs} -> Enum.map(jobs, & &1["id"])
+        {:error, :timeout} -> :nothing_yet
+      end
+  """
   @spec recv(pid(), timeout()) :: {:ok, [map()]} | {:error, term()}
   def recv(subscription, timeout \\ @default_timeout) when is_pid(subscription) do
     GenServer.call(subscription, {:recv, timeout}, PushOptions.call_timeout(timeout))
@@ -42,6 +142,23 @@ defmodule FerricStore.Flow.PushSubscription do
     :exit, _reason -> {:error, :closed}
   end
 
+  @doc """
+  Tells the server that it may send `credits` more jobs.
+
+  Give as many as you finished; see [Credits](#module-credits).
+
+  ## Options
+
+    * `:no_reply` - `true`, the default, does not wait for an answer of the server. `false`
+      waits, to be sure that it took them.
+    * `:timeout` - milliseconds to wait, `5_000` unless given.
+
+  Returns `:ok`, or `{:error, reason}`; `:closed` when the subscription ended.
+
+  ## Examples
+
+      :ok = FerricStore.Flow.PushSubscription.grant_credits(subscription, 16)
+  """
   @spec grant_credits(pid(), non_neg_integer(), keyword()) :: :ok | {:error, term()}
   def grant_credits(subscription, credits, opts \\ [])
       when is_pid(subscription) and is_list(opts) do
@@ -53,6 +170,17 @@ defmodule FerricStore.Flow.PushSubscription do
     :exit, _reason -> {:error, :closed}
   end
 
+  @doc """
+  Ends the subscription and its connection.
+
+  Jobs that were sent and not finished stay leased until their lease ends. Use `drain/2` to
+  get those that you have not received. Waits up to `timeout` milliseconds, `5_000` unless
+  given. Always returns `:ok`, also when it was closed before.
+
+  ## Examples
+
+      :ok = FerricStore.Flow.PushSubscription.close(subscription)
+  """
   @spec close(pid(), timeout()) :: :ok
   def close(subscription, timeout \\ @default_timeout) when is_pid(subscription) do
     GenServer.call(subscription, {:close, timeout}, PushOptions.call_timeout(timeout))
@@ -60,7 +188,18 @@ defmodule FerricStore.Flow.PushSubscription do
     :exit, _reason -> :ok
   end
 
-  @doc "Closes the subscription and returns the jobs that were pushed but never received, for `FerricStore.Flow.release_many/3`."
+  @doc """
+  Ends the subscription, and returns the jobs that were sent but never received.
+
+  Hand them to `FerricStore.Flow.release_many/3`, so that another worker has them at once and
+  does not have to wait for their lease. Waits up to `timeout` milliseconds, `5_000` unless
+  given. Returns `[]` when there are none, or when the subscription is closed.
+
+  ## Examples
+
+      jobs = FerricStore.Flow.PushSubscription.drain(subscription)
+      FerricStore.Flow.release_many(client, jobs, reason: "shutting down")
+  """
   @spec drain(pid(), timeout()) :: [map()]
   def drain(subscription, timeout \\ @default_timeout) when is_pid(subscription) do
     GenServer.call(subscription, {:drain, timeout}, PushOptions.call_timeout(timeout))
@@ -68,6 +207,30 @@ defmodule FerricStore.Flow.PushSubscription do
     :exit, _reason -> []
   end
 
+  @doc """
+  Makes a stream of batches out of a subscription, to work on with `Enum` and `Stream`.
+
+  Each element is a list of jobs. The stream ends when the subscription is closed or
+  `:timeout` ran out, and raises a `FerricStore.Error` when the server ended it. It does not
+  close the subscription.
+
+  ## Options
+
+    * `:timeout` - how long to wait for each batch, in milliseconds. `:infinity` unless
+      given.
+    * `:auto_credits` - `true` gives back as many credits as jobs came, *before* you work on
+      them. `false` unless given: call `grant_credits/3` yourself after the work, else the
+      server stops when the credits are used up.
+
+  ## Examples
+
+      subscription
+      |> FerricStore.Flow.PushSubscription.stream(timeout: 1_000)
+      |> Enum.each(fn jobs ->
+        FerricStore.Flow.complete_many(client, jobs)
+        FerricStore.Flow.PushSubscription.grant_credits(subscription, length(jobs))
+      end)
+  """
   @spec stream(pid(), keyword()) :: Enumerable.t()
   defdelegate stream(subscription, opts \\ []), to: PushOptions
 

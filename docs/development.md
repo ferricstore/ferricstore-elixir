@@ -1,29 +1,90 @@
-# Development checks
+# Development
 
-Run these before publishing SDK changes:
+For those who change the SDK itself: what to run before a pull request, the tests against real servers, and the rules that the tests enforce.
+
+## Before a pull request
 
 ```bash
+mix hex.audit
 mix format --check-formatted
 mix compile --warnings-as-errors
-mix test --cover --exclude integration
 mix credo --strict
+mix test --cover --exclude integration
+mix run bench/sdk_hot_path_benchmark.exs \
+  --iterations 1 --frames 1000 --packet-bytes 17 --keys 1000
+mix run bench/flow_query_client_benchmark.exs \
+  --iterations 500 --records 100 --heap-samples 0 \
+  --max-full-decode-reductions 24000 \
+  --max-projected-decode-reductions 10000 \
+  --max-count-decode-reductions 1000 \
+  --max-raw-validation-reductions 300
 mix hex.build
 ```
 
-Docker-backed integration suite:
+These need no server. CI runs the same, with more limits on the first benchmark.
+
+The coverage gate is 70% and only goes up: new code must not lower it, and it is raised when tests cover more. Only generated `Inspect`
+implementations are left out of the report.
+
+## Tests against a FerricStore server
 
 ```bash
 scripts/test_integration.sh
 ```
 
+The script starts the FerricStore 0.12.19 image in Docker, waits until it answers, runs `mix test --only integration`, and removes the container.
+`FERRICSTORE_TEST_IMAGE` takes another image, and `FERRICSTORE_TEST_PORT` another port:
+
+```bash
+FERRICSTORE_TEST_PORT=6389 scripts/test_integration.sh
+```
+
+The same tests over HTTP, with TLS and a user who signs in:
+
+```bash
+FERRICSTORE_TEST_IMAGE=quay.io/ferricstore/ferricstore:0.12.19@sha256:91364b8a9f1e20fc530154068c9a0dedbf11b2d134b92692b258feeb784eff7d \
+  scripts/test_http_integration.sh
+```
+
+This script makes a certificate authority of its own, checks that nobody gets in without signing in and that a user with few rights is refused a `SET`, and sets
+`FERRICSTORE_USERNAME`, `FERRICSTORE_PASSWORD` and `FERRICSTORE_CA_FILE` for the tests. Tests that need a connection of their own run only over the native
+transport.
+
+## Tests against a ferricstore2 node
+
+```bash
+FERRICSTORE_BINARY=/opt/ferricstore2/ferricstore2 mix test --only embedded_node
+```
+
+They start their own node, on a free port and in a temporary directory. Without the program they do not run.
+
+## Documentation
+
+The documentation is part of the tests:
+
+| Test | Fails when |
+| --- | --- |
+| `test/ferric_store/architecture/documentation_completeness_test.exs` | a public module, function, type, callback or struct field has no text, or a public function or module has no example |
+| `test/ferric_store/architecture/documentation_examples_test.exs` | an example in a comment, a guide or the README does not compile, or calls something that is not there |
+| `test/ferric_store/doctest_test.exs` | an `iex>` example gives another result |
+| `test/ferric_store/documentation_server_run_test.exs` | an example for keys, Pub/Sub or administration does not do what it shows. Runs with the integration tests. |
+| `test/ferric_store/documentation_flow_run_test.exs` | the same for Flows and for the guides. Runs with `--only embedded_node`. |
+
+How to write one:
+
+  * The first sentence says what it does for the caller. Then what is not obvious: units, what happens without an option, what comes back when nothing is found, what to do
+    about an error.
+  * An example shows a use, with real-looking work. It shows its result by matching on it, so that the run can check it.
+  * Each example is compiled alone. It may use `client`, `sdk`, `url`, `queue`, `workflow`, `worker`, `job`, `jobs`, `subscription`, `session` and `node` without
+    making them. Calls into an application go to `MyApp`, whose functions are in `test/support/my_app.ex`.
+  * The examples of a guide run from top to bottom, as one program.
+
+`mix docs` builds the pages that HexDocs shows.
+
 ## Architecture tests
 
-Architecture rules live in `test/ferric_store/architecture/`.
-
-The tests use `ArchTest.Collector.calls/2` so rules are based on compiled BEAM
-call metadata without adding runtime code or request-path overhead.
-
-Current rules:
+The rules of the code are tests in `test/ferric_store/architecture/`. They read the calls between compiled modules with `ArchTest.Collector.calls/2`, so they add nothing
+to the code that they check.
 
 - Protocol primitives own opcode metadata and must not call client/workflow or
   SDK-internal APIs.
@@ -31,7 +92,7 @@ Current rules:
   not own transport state.
 - Native request validation/submission lives in `ClientRequests`; the
   coordinator owns state transitions and stays below the enforced source-size
-  ceiling.
+  ceiling. The limit counts lines of code, not comments and documentation.
 - `FerricStore.SDK.Native.Connection` is the only socket session and owns raw
   socket, frame stream, response identity, and outbound request encoding.
 - The topology coordinator must delegate socket I/O and must not spawn a task
@@ -46,18 +107,15 @@ Current rules:
 - Production modules must not contain debug `IO.puts`/`IO.inspect` calls.
 - Production modules must not call `Process.sleep/1`.
 
-## Performance check
+## Performance
 
-After touching hot-path files, rerun the benchmark shapes in `docs/benchmark.md`.
-
-The client-only parser and trusted grouped-KV preparation/response benchmark
-does not need a running FerricStore server:
+After a change to a file on the hot path, run the benchmarks of [Benchmarks](benchmark.md) again. The one for the parser and for grouped keys needs no server:
 
 ```bash
 mix run bench/sdk_hot_path_benchmark.exs
 ```
 
-Hot-path files include:
+The hot path is:
 
 - `lib/ferric_store/client.ex`
 - `lib/ferric_store/protocol.ex`
@@ -71,6 +129,7 @@ Hot-path files include:
 - `bench/queue_benchmark.exs`
 - `bench/kv_benchmark.exs`
 
-Workflow benchmark is noisy immediately after starting the Docker server. Wait a
-few seconds after the first successful connection before treating one sample as
-representative.
+CI also runs the acknowledged response benchmark from [Benchmarks](benchmark.md) against the server, and fails below its lowest
+throughput.
+
+The workflow benchmark is noisy in the first seconds after the server in Docker has started. Wait a little before you believe a number.

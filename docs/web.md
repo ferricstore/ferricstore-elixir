@@ -1,117 +1,167 @@
-# Web and Serverless Usage
+# Web applications and serverless
 
-The production shape is:
-
-```text
-web server / serverless function = client that starts work
-worker service / pod / VM = long-running worker that claims and completes work
-both agree on Flow type/state
-```
-
-## Shared client module
+How to start work from a web request: one client for the application, a function that puts the work into a queue, and the
+worker somewhere else.
 
 ```elixir
 defmodule MyApp.Ferric do
-  use GenServer
+  use Agent
 
-  def start_link(_opts) do
-    GenServer.start_link(__MODULE__, [], name: __MODULE__)
-  end
-
-  def client do
-    GenServer.call(__MODULE__, :client)
-  end
-
-  def init([]) do
-    {:ok, client} = FerricStore.start_link(url: ferric_url())
-    {:ok, client}
-  end
-
-  def handle_call(:client, _from, client), do: {:reply, client, client}
-
-  def terminate(_reason, client), do: FerricStore.close(client)
-
-  defp ferric_url, do: Application.fetch_env!(:my_app, :ferricstore_url)
-end
-```
-
-Add it to your supervision tree:
-
-```elixir
-children = [
-  {MyApp.Ferric, []}
-]
-```
-
-## Phoenix producer
-
-```elixir
-defmodule MyAppWeb.EmailController do
-  use MyAppWeb, :controller
-
-  def create(conn, params) do
-    flow_id = "email:#{params["id"]}"
-
-    queue = FerricStore.Queue.new(MyApp.Ferric.client(), "email")
-
-    FerricStore.Queue.enqueue(queue, flow_id,
-      payload: Jason.encode!(params),
-      attributes: %{tenant: params["tenant"]}
+  def start_link(opts) do
+    Agent.start_link(
+      fn ->
+        {:ok, client} = FerricStore.start_link(opts)
+        client
+      end,
+      name: __MODULE__,
+      timeout: 60_000
     )
+  end
 
-    json(conn, %{id: flow_id, status: "queued"})
+  def client, do: Agent.get(__MODULE__, & &1)
+end
+
+{:ok, _agent} = MyApp.Ferric.start_link(url: "ferric://127.0.0.1:6388")
+"PONG" = FerricStore.ping(MyApp.Ferric.client())
+```
+
+Functions of the SDK take the pid of the client, not a name. This module gives it one. The client is linked to the
+agent: if it ends, the agent ends with it, and the supervisor starts both again.
+
+## In the supervision tree
+
+```elixir
+defmodule MyApp.Application do
+  use Application
+
+  @impl true
+  def start(_type, _args) do
+    children = [
+      {MyApp.Ferric, url: System.get_env("FERRICSTORE_URL", "ferric://127.0.0.1:6388")}
+    ]
+
+    Supervisor.start_link(children, strategy: :rest_for_one, name: MyApp.Supervisor)
   end
 end
 ```
 
-Request handlers should enqueue/start work and return. Do not run a normal worker
-loop inside a request.
+Put `MyApp.Ferric` before everything that uses it, such as the endpoint of Phoenix. With `:rest_for_one` those start again when it does,
+and ask for the new client.
 
-## Worker service
+If the server is away when the application starts, `start_link` fails and so does the application. After that the client
+connects again by itself.
+
+## In a controller
+
+Keep the queue out of the controller. A module of your own says what the application can do:
 
 ```elixir
-defmodule MyApp.EmailWorker do
-  use GenServer
+defmodule MyApp.Signup do
+  def welcome(user) do
+    queue = FerricStore.Queue.new(MyApp.Ferric.client(), "welcome_mail", codec: FerricStore.Codec.JSON)
 
-  def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
+    case FerricStore.Queue.enqueue(queue, "welcome:" <> user.id,
+           payload: %{email: user.email},
+           idempotent: true
+         ) do
+      "OK" -> :ok
+      {:error, error} -> {:error, error}
+    end
+  end
+end
+```
 
+`FerricStore.Queue.new/3` does not talk to the server. Make the queue where you need it.
+
+The controller calls it and answers:
+
+```text
+def create(conn, params) do
+  with {:ok, user} <- MyApp.Accounts.register(params),
+       :ok <- MyApp.Signup.welcome(user) do
+    conn |> put_status(:accepted) |> json(%{id: user.id})
+  end
+end
+```
+
+The id of the job comes from what it is about. When somebody presses the button twice, the second job finds the first, and
+one mail goes out. Do not do the work itself in the request, and do not start a worker there.
+
+> #### The database and the queue are two systems {: .info}
+>
+> If the transaction of your database is rolled back after the job was made, there is a job without a user. Make the job after
+> the commit. If the application may die between the two, let a job that runs every few minutes look for users without a mail; the same id
+> makes that harmless.
+
+## Tell the browser how it goes
+
+The Flow is the progress. Ask for it by its id:
+
+```elixir
+def progress(client, id) do
+  case FerricStore.Flow.get(client, id, payload: false) do
+    nil -> :not_found
+    %{"state" => "completed"} -> :done
+    %{"state" => "failed"} -> :failed
+    %{"state" => state} -> {:working, state}
+  end
+end
+```
+
+## Run the worker
+
+In the same release, under a supervisor that only some machines start, or as a release of its own:
+
+```elixir
+defmodule MyApp.Workers do
+  use Supervisor
+
+  def start_link(opts), do: Supervisor.start_link(__MODULE__, opts, name: __MODULE__)
+
+  @impl true
   def init(_opts) do
-    queue = FerricStore.Queue.new(MyApp.Ferric.client(), "email", worker: "email-worker")
-    Process.send_after(self(), :tick, 0)
-    {:ok, queue}
-  end
+    queue = FerricStore.Queue.new(MyApp.Ferric.client(), "welcome_mail", codec: FerricStore.Codec.JSON)
 
-  def handle_info(:tick, queue) do
-    FerricStore.Queue.run_once(queue, fn job ->
-      payload = Jason.decode!(job["payload"] || "{}")
-      MyApp.EmailProvider.send(payload)
-      "sent"
-    end, limit: 100)
+    children = [
+      {FerricStore.Queue.Worker,
+       queue: queue,
+       handler: fn job -> MyApp.Mailer.deliver(job["payload"]["email"]) end,
+       concurrency: 8}
+    ]
 
-    Process.send_after(self(), :tick, 10)
-    {:noreply, queue}
+    Supervisor.init(children, strategy: :one_for_one)
   end
 end
 ```
 
-Run this as a separate supervised service or node.
+This worker shares the client of the web application, so it asks for work every 50 milliseconds and does not wait at the server.
+To let it wait, give it a client of its own; see [Queues](queues.md#wait-for-work-without-asking-again-and-again).
 
-## Serverless producer
+Drain it before a deploy; see [Production](production.md#stop-without-losing-time).
 
-A serverless handler should only create work:
+## Serverless
+
+A function that lives for one request makes the job and ends. Workers need something that keeps running.
+
+Where only HTTPS leaves the platform, use the HTTP transport. It has no session to set up beforehand:
 
 ```elixir
-def handler(event, _context) do
-  {:ok, client} = FerricStore.start_link(url: System.fetch_env!("FERRICSTORE_URL"))
-  queue = FerricStore.Queue.new(client, "email")
+defmodule MyApp.Lambda do
+  def handle(event) do
+    {:ok, client} =
+      FerricStore.start_link(
+        url: System.fetch_env!("FERRICSTORE_URL"),
+        username: "uploader",
+        password: System.fetch_env!("FERRICSTORE_PASSWORD")
+      )
 
-  flow_id = "email:#{event["id"]}"
-  FerricStore.Queue.enqueue(queue, flow_id, payload: Jason.encode!(event))
+    queue = FerricStore.Queue.new(client, "upload")
+    result = FerricStore.Queue.enqueue(queue, event["id"], payload: event["file"], idempotent: true)
 
-  FerricStore.close(client)
-  %{id: flow_id, status: "queued"}
+    FerricStore.close(client)
+    result
+  end
 end
 ```
 
-For high-volume serverless producers, reuse clients where the platform allows
-warm process state.
+If the platform keeps the process between requests, keep the client too.

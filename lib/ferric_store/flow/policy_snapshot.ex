@@ -1,9 +1,14 @@
 defmodule FerricStore.Flow.PolicySnapshot do
   @moduledoc """
-  Typed snapshot returned by Flow policy reads and mutations.
+  The rules that hold for all Flows of a type. `FerricStore.Flow.policy_get/3`,
+  `FerricStore.Flow.policy_set/3` and `FerricStore.Workflow.install_policy/2` return it.
 
-  `generation` is allocated monotonically by FerricStore. Pass a snapshot's
-  generation as `expected_generation` to perform a compare-and-swap update.
+      policy = FerricStore.Flow.policy_get(client, "payment")
+
+      {policy.generation, policy.retry["max_retries"], policy.max_active_ms}
+
+  `:generation` goes up with every change. Give it back as `:expected_generation` to change a
+  policy only if nobody else did since you read it.
   """
 
   alias FerricStore.Flow.PolicyUpdateValidator
@@ -38,9 +43,41 @@ defmodule FerricStore.Flow.PolicySnapshot do
     extensions: %{}
   ]
 
+  @typedoc """
+  Goes up with every change of a policy, and is `0` before the first.
+  """
   @type generation :: non_neg_integer()
+
+  @typedoc """
+  How the Flows of a state are given out: `:parallel` any that is due, `:fifo` one at a time
+  in each partition, the oldest first. `nil` in a policy that was not read for one state.
+  """
   @type state_mode :: :fifo | :parallel | nil
 
+  @typedoc """
+  The policy of a type, with the defaults filled in. The maps in it have text keys.
+
+    * `:type` - the type that it is for.
+    * `:generation` - how many times it was set; `0` when nobody did.
+    * `:state` - the state that you asked for, or `nil` for the whole policy.
+    * `:mode` - with a `:state`: `:parallel` or `:fifo`, else `nil`.
+    * `:retry` - `"max_retries"`, `"backoff"` and `"exhausted_to"`; see
+      `FerricStore.Flow.policy_set/3`.
+    * `:retention` - `"ttl_ms"`, how long a Flow is kept after it ends, and
+      `"history_max_events"`.
+    * `:max_active_ms` - after how many milliseconds the server gives up on a Flow, or `nil`
+      for never.
+    * `:max_releases` - how often a Flow may be released before that counts as a retry, or
+      `nil` when it was not set, which means 100.
+    * `:indexed_attributes` - the attributes that the server counts by.
+    * `:indexed_state_meta` - the fact of the states that it counts by, or `nil`.
+    * `:governance` - limits on how many run at once, or `nil`; see
+      `FerricStore.SDK.Flow.request/4`.
+    * `:states` - the rules of single states: a map of state to a map such as
+      `%{"mode" => "fifo", "retry" => …}`.
+    * `:version` - a version that the server gives the policy, mostly `nil`.
+    * `:extensions` - fields of a newer server that this SDK does not know.
+  """
   @type t :: %__MODULE__{
           type: binary(),
           generation: generation(),

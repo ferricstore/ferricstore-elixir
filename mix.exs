@@ -16,7 +16,65 @@ defmodule FerricStore.MixProject do
         ignore_modules: [~r/^Inspect\.FerricStore\./]
       ],
       start_permanent: Mix.env() == :prod,
-      deps: deps()
+      deps: deps(),
+      docs: &docs/0
+    ]
+  end
+
+  # What HexDocs shows: the guides in the order of docs/index.md, then the modules by purpose.
+  defp docs do
+    [
+      main: "guides",
+      source_ref: "v#{Mix.Project.config()[:version]}",
+      # Both name internal modules, which have no pages.
+      skip_undefined_reference_warnings_on: ["CHANGELOG.md", "docs/development.md"],
+      extras: [
+        "docs/index.md": [title: "Guides", filename: "guides"],
+        "README.md": [title: "Overview", filename: "readme"],
+        "docs/quickstart.md": [],
+        "docs/concepts.md": [],
+        "docs/queues.md": [],
+        "docs/workflow.md": [],
+        "docs/retries.md": [],
+        "docs/data.md": [],
+        "docs/children.md": [],
+        "docs/signals.md": [],
+        "docs/schedules.md": [],
+        "docs/governance.md": [],
+        "docs/push.md": [],
+        "docs/queries.md": [],
+        "docs/history.md": [],
+        "docs/use-cases.md": [],
+        "docs/web.md": [],
+        "docs/key-value.md": [],
+        "docs/client.md": [],
+        "docs/configuration.md": [],
+        "docs/embedded.md": [],
+        "docs/production.md": [],
+        "docs/testing.md": [],
+        "docs/troubleshooting.md": [],
+        "docs/development.md": [],
+        "docs/benchmark.md": [],
+        "CHANGELOG.md": [title: "Changelog"]
+      ],
+      groups_for_extras: [
+        Begin: ~r"(README|docs/(index|quickstart|concepts))\.md",
+        "Do work":
+          ~r"docs/(queues|workflow|retries|data|children|signals|schedules|governance|push|queries|history|use-cases|web)\.md",
+        "Keep data": ~r"docs/key-value\.md",
+        Connect: ~r"docs/(client|configuration|embedded)\.md",
+        "Run it": ~r"docs/(production|testing|troubleshooting)\.md",
+        "Work on the SDK": ~r"(docs/(development|benchmark)|CHANGELOG)\.md"
+      ],
+      groups_for_modules: [
+        "Queues and workflows": ~r"^FerricStore\.(Queue|Workflow)",
+        Flows: ~r"^FerricStore\.(Flow|SDK\.Flow)",
+        "Keys and Pub/Sub": ~r"^FerricStore\.(SDK\.KV|PubSub)",
+        "Embedded node": ~r"^FerricStore\.Embedded",
+        Codecs: ~r"^FerricStore\.Codec",
+        Administration: ~r"^FerricStore\.SDK\.(Admin|Management|Invocation)",
+        Errors: ~r"^FerricStore\.(Error|HTTP\.Error)"
+      ]
     ]
   end
 

@@ -1,10 +1,12 @@
 defmodule FerricStore.Client do
   @moduledoc """
-  Public client facade backed by the topology-aware native coordinator.
+  The client behind `FerricStore`, for code that takes the client module as a setting.
 
-  This module does not own a socket or implement a second protocol session.
-  `FerricStore.start_link/1` and `FerricStore.SDK.start_link/1` return the same
-  client type and share one internal connection layer for all transport IO.
+  `FerricStore` has the same functions and more, and is the one to use. This module is
+  what it calls; it adds `native/4`, a request of the native protocol by its name.
+
+      {:ok, client} = FerricStore.Client.start_link(url: "ferric://127.0.0.1:6388")
+      _price = FerricStore.Client.native(client, :get, %{"key" => "price:mug"})
   """
 
   alias FerricStore.{AsyncDelivery, AsyncRequest}
@@ -27,6 +29,20 @@ defmodule FerricStore.Client do
                                     @pipeline_option_keys ++ @pipeline_request_option_keys
                                   )
 
+  @doc """
+  Lets a supervisor start the client: `{FerricStore.Client, options}`.
+
+  The same as `FerricStore.child_spec/1`, with another id, so that both can be in one
+  supervisor.
+
+  ## Examples
+
+      children = [
+        {FerricStore.Client, url: "ferric://127.0.0.1:6388"}
+      ]
+
+      {:ok, _supervisor} = Supervisor.start_link(children, strategy: :one_for_one)
+  """
   @spec child_spec(keyword() | binary()) :: Supervisor.child_spec()
   def child_spec(opts) do
     %{
@@ -38,6 +54,15 @@ defmodule FerricStore.Client do
     }
   end
 
+  @doc """
+  Connects to a server and returns `{:ok, client}`.
+
+  See `FerricStore.start_link/1` for the options.
+
+  ## Examples
+
+      {:ok, _client} = FerricStore.Client.start_link("ferric://127.0.0.1:6388")
+  """
   @spec start_link(keyword() | binary()) :: GenServer.on_start()
   def start_link(opts \\ [])
 
@@ -49,6 +74,15 @@ defmodule FerricStore.Client do
     end
   end
 
+  @doc """
+  Connects to a server and returns the client itself, or raises `FerricStore.Error`.
+
+  See `FerricStore.connect!/1`.
+
+  ## Examples
+
+      _client = FerricStore.Client.connect!(url: "ferric://127.0.0.1:6388")
+  """
   @spec connect!(keyword() | binary()) :: pid()
   def connect!(opts \\ []) do
     case start_link(opts) do
@@ -62,9 +96,27 @@ defmodule FerricStore.Client do
     end
   end
 
+  @doc """
+  Closes the client and its connections, waiting at most `timeout` milliseconds.
+
+  See `FerricStore.close/1`.
+
+  ## Examples
+
+      :ok = FerricStore.Client.close(client)
+  """
   @spec close(pid(), timeout()) :: :ok | {:error, term()}
   def close(client, timeout \\ @default_timeout), do: NativeClient.close(client, timeout)
 
+  @doc """
+  Sends any server command by name and returns its reply.
+
+  See `FerricStore.command/4`.
+
+  ## Examples
+
+      _seconds = FerricStore.Client.command(client, "TTL", ["session:8f2c"])
+  """
   def command(client, command, args \\ [], opts \\ []) do
     case RouteKey.from_options(opts, [:key, :route_key]) do
       {:ok, key} ->
@@ -79,6 +131,16 @@ defmodule FerricStore.Client do
     end
   end
 
+  @doc """
+  Sends several commands in one message and returns all answers in order.
+
+  See `FerricStore.pipeline/3` for the options and the shape of an answer.
+
+  ## Examples
+
+      [%{"status" => "ok", "value" => _price}] =
+        FerricStore.Client.pipeline(client, [["GET", "price:mug"]])
+  """
   def pipeline(client, commands, opts \\ []) do
     case pipeline_options(opts) do
       {:ok, pipeline_options, request_options} ->
@@ -91,6 +153,16 @@ defmodule FerricStore.Client do
     end
   end
 
+  @doc """
+  Sends several commands and returns at once, with a handle for `await/2`.
+
+  See `FerricStore.async_pipeline/3`.
+
+  ## Examples
+
+      request = FerricStore.Client.async_pipeline(client, [["GET", "price:mug"]])
+      [%{"status" => "ok"}] = FerricStore.Client.await(request)
+  """
   def async_pipeline(client, commands, opts \\ []) do
     source = async_source(client)
 
@@ -105,6 +177,20 @@ defmodule FerricStore.Client do
     end
   end
 
+  @doc """
+  Sends one request of the native protocol and waits for the answer.
+
+  For tools and for operations the SDK has no function for. `opcode` is the name of the
+  operation, such as `:get`, or its number; `payload` is its map of fields. The client
+  finds the node by the `"key"` of the payload; `:key` or `:route_key` names another.
+
+  Returns the value, or `{:error, %FerricStore.Error{}}`. Other options: `:timeout`,
+  `:call_timeout`, `:lane_id`, `:endpoint`.
+
+  ## Examples
+
+      _price = FerricStore.Client.native(client, :get, %{"key" => "price:mug"})
+  """
   def native(client, opcode, payload, opts \\ []) do
     client |> NativeRequestRuntime.request(opcode, payload, opts) |> Result.unwrap()
   end
@@ -116,6 +202,16 @@ defmodule FerricStore.Client do
     |> Result.unwrap()
   end
 
+  @doc """
+  Sends one request of the native protocol and returns at once.
+
+  See `FerricStore.async_native/4`.
+
+  ## Examples
+
+      request = FerricStore.Client.async_native(client, :get, %{"key" => "price:mug"})
+      _price = FerricStore.Client.await(request)
+  """
   def async_native(client, opcode, payload, opts \\ []) do
     source = async_source(client)
 
@@ -125,12 +221,44 @@ defmodule FerricStore.Client do
     end
   end
 
+  @doc """
+  Waits for the answer to an asynchronous request, 5 seconds unless `timeout` says
+  otherwise, and cancels it after that.
+
+  See `FerricStore.await/2`.
+
+  ## Examples
+
+      request = FerricStore.Client.async_native(client, :get, %{"key" => "price:mug"})
+      _price = FerricStore.Client.await(request, 1_000)
+  """
   def await(request, timeout \\ @default_timeout)
   def await(request, timeout), do: AsyncRequestRuntime.await(request, timeout)
 
+  @doc """
+  Looks whether the answer to an asynchronous request is there, and leaves it running.
+
+  Returns `{:ok, value}` or `nil`. See `FerricStore.yield/2`.
+
+  ## Examples
+
+      request = FerricStore.Client.async_native(client, :get, %{"key" => "price:mug"})
+      _answer_or_nil = FerricStore.Client.yield(request, 100)
+  """
   def yield(request, timeout \\ 0)
   def yield(request, timeout), do: AsyncRequestRuntime.yield(request, timeout)
 
+  @doc """
+  Gives up an asynchronous request whose answer is no longer wanted.
+
+  `timeout` is how many milliseconds the client may take to do so, 5 seconds unless
+  given. See `FerricStore.cancel_async/1`.
+
+  ## Examples
+
+      request = FerricStore.Client.async_native(client, :get, %{"key" => "report:huge"})
+      :ok = FerricStore.Client.cancel_async(request)
+  """
   def cancel_async(request, timeout \\ @default_timeout)
   def cancel_async(request, timeout), do: AsyncRequestRuntime.cancel(request, timeout)
 

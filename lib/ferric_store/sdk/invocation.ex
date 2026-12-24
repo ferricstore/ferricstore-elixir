@@ -1,12 +1,22 @@
 defmodule FerricStore.SDK.Invocation do
   @moduledoc """
-  FerricStore Enterprise invocation helpers.
+  Calls functions that are defined on a FerricStore Enterprise server.
 
-  These helpers keep Enterprise callers on the same stable native SDK surface as
-  the rest of FerricStore. They build the public `INVOCATION.*` commands and
-  send them through `FerricStore.SDK.Native.Client.command_exec/4`, so normal SDK
-  routing, timeouts, authentication, and trusted request-context handling still
-  apply.
+  An *invocation definition* says what to run and with which rules. An *invocation* is
+  one run of it. **This needs the Enterprise edition**: other servers do not know these
+  commands and answer with an error.
+
+      {:ok, _reply} =
+        FerricStore.SDK.Invocation.put_definition(client, %{"name" => "resize-image"})
+
+      {:ok, _invocation} =
+        FerricStore.SDK.Invocation.create(client, "resize-image", %{"image" => "cat.jpg"},
+          idempotency_key: "upload-551"
+        )
+
+  Every function also takes the options `:timeout` and `:call_timeout`, in milliseconds,
+  as in `FerricStore.SDK.KV`, and `:request_context`, a map that a trusted proxy adds
+  about its caller. What a definition may hold is in the manual of the Enterprise server.
   """
 
   alias FerricStore.{DeadlineBudget, RequestContext}
@@ -20,13 +30,25 @@ defmodule FerricStore.SDK.Invocation do
 
   @envelope_option_keys [:context, :idempotency_key, :scope]
 
+  @typedoc """
+  A client of `FerricStore.start_link/1` or `FerricStore.SDK.start_link/1`.
+  """
   @type client :: pid()
+
+  @typedoc """
+  What every function returns: the reply of the server, or why there is none.
+  """
   @type response :: {:ok, term()} | {:error, term()}
 
   @doc """
-  Create or replace an invocation definition.
+  Stores a definition, in place of one with the same name.
 
-  Accepts either a JSON string or a map. Map input is encoded as JSON.
+  `definition` is a map, which is sent as JSON, or a JSON text.
+
+  ## Examples
+
+      {:ok, _reply} =
+        FerricStore.SDK.Invocation.put_definition(client, %{"name" => "resize-image"})
   """
   @spec put_definition(client(), map() | binary(), keyword()) :: response()
   def put_definition(client, definition, opts \\ []) do
@@ -39,7 +61,11 @@ defmodule FerricStore.SDK.Invocation do
   end
 
   @doc """
-  Fetch one invocation definition by name.
+  Reads one definition by its name.
+
+  ## Examples
+
+      {:ok, _definition} = FerricStore.SDK.Invocation.get_definition(client, "resize-image")
   """
   @spec get_definition(client(), binary(), keyword()) :: response()
   def get_definition(client, name, opts \\ []) do
@@ -50,7 +76,11 @@ defmodule FerricStore.SDK.Invocation do
   end
 
   @doc """
-  List invocation definitions.
+  Lists all definitions.
+
+  ## Examples
+
+      {:ok, _definitions} = FerricStore.SDK.Invocation.list_definitions(client)
   """
   @spec list_definitions(client(), keyword()) :: response()
   def list_definitions(client, opts \\ []) do
@@ -60,13 +90,22 @@ defmodule FerricStore.SDK.Invocation do
   end
 
   @doc """
-  Create an invocation from a named definition.
+  Starts one run of a definition.
 
-  `attrs` are persisted invocation attributes. Optional create envelope fields:
+  `attrs` is a map of input, stored with the run. Options besides the common ones:
 
-  - `:context` - caller-supplied context embedded in the invocation envelope.
-  - `:idempotency_key` - optional idempotency key understood by Enterprise.
-  - `:request_context` - trusted proxy context sent out-of-band to the server.
+    * `:idempotency_key` - a text of your own that names this call. Sent again with the
+      same key, it does not start a second run.
+    * `:context` - a map about the caller that is stored with the run, such as who asked
+      for it.
+
+  ## Examples
+
+      {:ok, _invocation} =
+        FerricStore.SDK.Invocation.create(client, "resize-image", %{"image" => "cat.jpg"},
+          idempotency_key: "upload-551",
+          context: %{"user" => "42"}
+        )
   """
   @spec create(client(), binary(), map(), keyword()) :: response()
   def create(client, name, attrs, opts \\ []) do
@@ -83,7 +122,11 @@ defmodule FerricStore.SDK.Invocation do
   end
 
   @doc """
-  Fetch one invocation by id.
+  Reads one run by its id.
+
+  ## Examples
+
+      {:ok, _invocation} = FerricStore.SDK.Invocation.get(client, "inv-8f2c")
   """
   @spec get(client(), binary(), keyword()) :: response()
   def get(client, id, opts \\ []) do
@@ -94,9 +137,14 @@ defmodule FerricStore.SDK.Invocation do
   end
 
   @doc """
-  List known invocation partitions for a definition.
+  Lists the partitions that hold runs of a definition.
 
-  Pass `scope: "..."` to restrict the partition list.
+  The option `:scope`, a text, narrows the list to one scope, such as a tenant.
+
+  ## Examples
+
+      {:ok, _partitions} =
+        FerricStore.SDK.Invocation.list_partitions(client, "resize-image", scope: "acme")
   """
   @spec list_partitions(client(), binary(), keyword()) :: response()
   def list_partitions(client, name, opts \\ []) do

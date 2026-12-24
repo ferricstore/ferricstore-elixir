@@ -1,5 +1,9 @@
 defmodule FerricStore.Flow.QueryIndexStatistics do
-  @moduledoc "Freshness summary for bounded query-index statistics samples."
+  @moduledoc """
+  How fresh the numbers are that query plans rest on. Part of a `FerricStore.Flow.QueryIndex`.
+
+  Old numbers give slower plans, never wrong answers.
+  """
 
   @enforce_keys [
     :status,
@@ -15,6 +19,20 @@ defmodule FerricStore.Flow.QueryIndexStatistics do
   ]
   defstruct @enforce_keys
 
+  @typedoc """
+  The samples of an index.
+
+    * `:status` - `"fresh"` when the numbers are recent enough.
+    * `:samples` - how many samples there are.
+    * `:fresh_samples`, `:stale_samples` - how many of them are recent, and how many are
+      older than `statistics_max_age_ms`.
+    * `:future_samples` - how many carry a time that has not come yet: the clocks of the
+      machines differ.
+    * `:oldest_collected_at_ms`, `:newest_collected_at_ms` - when the oldest and the newest
+      were taken, in milliseconds since 1970, or `nil`.
+    * `:oldest_age_ms`, `:newest_age_ms` - how old they are, in milliseconds, or `nil`.
+    * `:raw` - what the server sent.
+  """
   @type t :: %__MODULE__{
           status: binary(),
           samples: non_neg_integer(),

@@ -1,18 +1,79 @@
 defmodule FerricStore.Codec do
   @moduledoc """
-  Value codec behaviour used by Flow helpers.
+  Turns Elixir values into bytes and back, for payloads, results and named values of
+  Flows.
 
-  The native protocol always sends bytes to FerricStore. Codecs decide how Elixir
-  values become those bytes for Flow payloads, results, errors, and value refs.
+  The server stores bytes and does not look into them. A queue or a workflow takes the
+  codec with its `:codec` option and uses it for everything it writes and reads.
+
+  Three come with the SDK:
+
+    * `FerricStore.Codec.Raw` - binaries as they are. The one used unless you choose.
+    * `FerricStore.Codec.JSON` - for workers in several languages.
+    * `FerricStore.Codec.Term` - any Elixir term, for Elixir on both sides.
+
+  Whoever writes a Flow and whoever takes it must use the same codec.
+
+      orders = FerricStore.Queue.new(client, "order", codec: FerricStore.Codec.JSON)
+
+      FerricStore.Queue.enqueue(orders, "order-1001", payload: %{"total" => 49.9})
+
+  ## A codec of your own
+
+  Any module with these two functions is a codec, such as one that compresses:
+
+      defmodule MyApp.GzipCodec do
+        @behaviour FerricStore.Codec
+
+        @impl true
+        def encode(value), do: value |> :erlang.term_to_binary() |> :zlib.gzip()
+
+        @impl true
+        def decode(bytes), do: bytes |> :zlib.gunzip() |> :erlang.binary_to_term([:safe])
+      end
   """
 
+  @doc """
+  Turns a value into the bytes to store.
+
+  May raise for a value it cannot encode; the call that needed it then returns an error
+  and nothing is sent.
+
+  ## Examples
+
+      # Text and numbers become text, everything else is refused.
+      def encode(value) when is_binary(value) or is_integer(value), do: to_string(value)
+  """
   @callback encode(term()) :: binary()
+
+  @doc """
+  Turns stored bytes back into a value.
+
+  It gets what `encode/1` returned. May raise for bytes it cannot read, for example from
+  a producer with another codec; the call then returns an error.
+
+  ## Examples
+
+      def decode(bytes), do: Jason.decode!(bytes)
+  """
   @callback decode(binary()) :: term()
 end
 
 defmodule FerricStore.Codec.Raw do
   @moduledoc """
-  Raw binary codec. Non-binary values are converted with `to_string/1`.
+  Stores binaries as they are. This is the codec of a queue or workflow unless you
+  choose another.
+
+  Use it when you encode the content yourself, or when it is a file or plain text.
+  Numbers and atoms are stored as text and come back as text: `42` is read as `"42"`.
+  A map, a tuple or a list that is not text cannot be stored; the call that needed it
+  returns `{:flow_codec_encode_failed, FerricStore.Codec.Raw}`.
+
+      iex> FerricStore.Codec.Raw.encode("3 books")
+      "3 books"
+
+      iex> FerricStore.Codec.Raw.encode(42)
+      "42"
   """
 
   @behaviour FerricStore.Codec
@@ -27,10 +88,18 @@ end
 
 defmodule FerricStore.Codec.Term do
   @moduledoc """
-  Erlang external term codec for Elixir-only applications.
+  Stores any Elixir term, for programs that are Elixir on both sides.
 
-  Use this when producers and workers are Elixir services. For cross-language
-  workflows, prefer an explicit JSON/MessagePack codec in your application.
+  Atoms, tuples, dates and structs come back as they were. Workers in another language
+  cannot read it; use `FerricStore.Codec.JSON` for those.
+
+  Reading is strict. An atom that this node has never seen, compressed terms and extra
+  bytes at the end are refused with an `ArgumentError`, so stored bytes cannot fill the
+  atom table.
+
+      iex> bytes = FerricStore.Codec.Term.encode({:ship, ~D[2026-01-31]})
+      iex> FerricStore.Codec.Term.decode(bytes)
+      {:ship, ~D[2026-01-31]}
   """
 
   @behaviour FerricStore.Codec
@@ -52,8 +121,14 @@ end
 
 defmodule FerricStore.Codec.JSON do
   @moduledoc """
-  Cross-language JSON codec backed by `Jason`, matching `JsonCodec` in the
-  Python and TypeScript SDKs.
+  Stores values as JSON, for workers in several languages.
+
+  It writes what `JsonCodec` of the Python and TypeScript SDKs reads. Keys and atoms
+  come back as text, and a value that JSON cannot hold, such as a tuple, is refused.
+
+      iex> bytes = FerricStore.Codec.JSON.encode(%{order: 1001, items: ["book"]})
+      iex> FerricStore.Codec.JSON.decode(bytes)
+      %{"order" => 1001, "items" => ["book"]}
   """
 
   @behaviour FerricStore.Codec

@@ -1,9 +1,22 @@
 defmodule FerricStore.Flow.QueryProjection do
   @moduledoc """
-  Builds bounded, source-aware sparse return projections for FQL1 queries.
+  Adds a `RETURN` with chosen fields to a query, from a list in your code.
 
-  The input query must start with `FROM runs` or `FROM events` and must not
-  already contain a `RETURN` clause.
+  A query without a list of fields returns whole records. This saves bytes, and it is safer
+  than putting names into the text by hand: names that need quoting are quoted.
+
+      {:ok, query} =
+        FerricStore.Flow.QueryProjection.project(
+          "FROM runs WHERE partition_key = @shop AND state = 'paid' " <>
+            "ORDER BY updated_at_ms DESC LIMIT 20",
+          :records,
+          [:run_id, :updated_at_ms, {:attribute, "customer.id"}]
+        )
+
+      FerricStore.Flow.query(client, query, %{"shop" => "shop-7"})
+
+  The `:fields` option of `FerricStore.Flow.list/2` and its relatives takes the same
+  [fields](`t:field/0`).
   """
 
   @max_query_bytes FerricStore.FlowQueryLimits.max_query_bytes()
@@ -35,13 +48,55 @@ defmodule FerricStore.Flow.QueryProjection do
               ])
   @event_fields MapSet.new([:event_id, :fields])
 
+  @typedoc """
+  `:record` for a query that finds one Flow by its `run_id`, `:records` for a page.
+  """
   @type shape :: :record | :records
+
+  @typedoc """
+  A field to return.
+
+  For `FROM runs` one of `:run_id` (which comes back as `"id"`), `:type`, `:state`,
+  `:version`, `:priority`, `:partition_key`, `:created_at_ms`, `:updated_at_ms`,
+  `:next_run_at_ms`, `:lease_deadline_ms`, `:attempts`, `:run_state`, `:max_active_ms`,
+  `:parent_flow_id`, `:root_flow_id`, `:correlation_id`, `:attributes` (all of them) and
+  `:state_meta` (all of it), or
+
+    * `{:attribute, name}` - one attribute,
+    * `{:state_meta, state, name}` - one fact of one state.
+
+  For `FROM events` it is `:event_id`, `:fields` (all of them) or `{:event_field, name}`.
+  """
   @type field ::
           atom()
           | {:attribute, binary()}
           | {:state_meta, binary(), binary()}
           | {:event_field, binary()}
 
+  @doc """
+  Adds `RETURN RECORD` or `RETURN RECORDS` with these fields to a query.
+
+  `query` starts with `FROM runs` or `FROM events` and has no `RETURN` yet. `fields` is a list
+  of 1 to 32 different [fields](`t:field/0`). It works on the text only and asks no server.
+
+  Returns `{:ok, query}`, or `{:error, {:invalid_flow_query_projection, reason}}`. The reason
+  is `:return_clause_present`, `:invalid_source` (it does not start with `FROM runs` or
+  `FROM events`), `:field_source` (a field that the other one has), `:field_limit`,
+  `:duplicate_field`, `:invalid_dynamic_name` (longer than 64 bytes, or empty),
+  `:invalid_shape` or `:invalid_query`.
+
+  ## Examples
+
+      iex> FerricStore.Flow.QueryProjection.project(
+      ...>   "FROM runs WHERE run_id = @id",
+      ...>   :record,
+      ...>   [:run_id, :state, {:attribute, "region"}]
+      ...> )
+      {:ok, "FROM runs WHERE run_id = @id RETURN RECORD (run_id, state, attribute['region'])"}
+
+      iex> FerricStore.Flow.QueryProjection.project("FROM runs RETURN COUNT", :records, [:state])
+      {:error, {:invalid_flow_query_projection, :return_clause_present}}
+  """
   @spec project(binary(), shape(), [field()]) ::
           {:ok, binary()} | {:error, {:invalid_flow_query_projection, atom()}}
   def project(query, shape, fields) do

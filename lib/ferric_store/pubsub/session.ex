@@ -1,10 +1,36 @@
 defmodule FerricStore.PubSub.Session do
   @moduledoc """
-  Dedicated native Pub/Sub session supporting standard (`SUBSCRIBE` /
-  `PSUBSCRIBE`) and sharded (`SSUBSCRIBE` / `SUNSUBSCRIBE`) subscriptions.
+  A connection that listens on channels.
 
-  Closing a session sends `SUNSUBSCRIBE` only if `ssubscribe/3` was used, so
-  sessions on servers without sharded Pub/Sub still close cleanly.
+  `FerricStore.PubSub.open_session/2` opens one. A process subscribes to channels and
+  then takes the messages one by one with `recv/2`, or as a stream with `stream/2`.
+
+      {:ok, session} = FerricStore.PubSub.Session.start_link(url)
+      {:ok, _} = FerricStore.PubSub.Session.subscribe(session, ["prices", "stock"])
+
+      case FerricStore.PubSub.Session.recv(session, 100) do
+        {:ok, message} -> MyApp.Pages.expire(message.payload)
+        {:error, :timeout} -> :nothing_new
+        {:error, reason} -> {:connection_lost, reason}
+      end
+
+      :ok = FerricStore.PubSub.Session.close(session)
+
+  Messages wait in the session until somebody takes them. The session does not connect
+  again after its connection broke: `recv/2` then returns an error. Open a new one, and
+  read afresh what you may have missed, because messages of the time between are lost.
+
+  Close a session when you are done, also after an error. If the process that opened it
+  crashes instead, the session ends but its connection stays open, and subscribed, until
+  this BEAM ends.
+
+  ## Fields
+
+  The struct is the state of the session process, not something to read. `:conn` and
+  `:conn_ref` are its connection, `:codec` decodes payloads, `:queue` holds messages that
+  wait, `:waiters` the callers of `recv/2`, `:used_subscribe?`, `:used_psubscribe?` and
+  `:used_ssubscribe?` say what must be undone when it closes, and `:closed` and
+  `:terminal_error` say that it ended, and why.
   """
 
   use GenServer
@@ -33,28 +59,110 @@ defmodule FerricStore.PubSub.Session do
     terminal_error: nil
   ]
 
+  @doc """
+  Opens a connection to listen on, linked to the caller. Returns `{:ok, session}`.
+
+  The same as `FerricStore.PubSub.open_session/2`, which describes the arguments.
+
+  ## Examples
+
+      {:ok, session} = FerricStore.PubSub.Session.start_link(url)
+      :ok = FerricStore.PubSub.Session.close(session)
+  """
   @spec start_link(binary() | keyword() | map(), keyword()) :: GenServer.on_start()
   def start_link(target, opts \\ []) when is_list(opts),
     do: GenServer.start_link(__MODULE__, {target, opts})
 
+  @doc """
+  Starts to listen to a channel or a list of channels.
+
+  Returns `{:ok, replies}` once the server has noted it: every message sent after that
+  arrives. The option `:timeout` is how many milliseconds that may take, `5_000` unless
+  given.
+
+  ## Examples
+
+      {:ok, _} = FerricStore.PubSub.Session.subscribe(session, ["prices", "stock"])
+  """
   def subscribe(session, channels, opts \\ []),
     do: command(session, "SUBSCRIBE", List.wrap(channels), :subscribe, opts)
 
+  @doc """
+  Stops listening to a channel, to a list of them, or to all when none is given.
+
+  Messages that arrived before stay in the session. The option is `:timeout`.
+
+  ## Examples
+
+      {:ok, _} = FerricStore.PubSub.Session.unsubscribe(session, "stock")
+  """
   def unsubscribe(session, channels \\ [], opts \\ []),
     do: command(session, "UNSUBSCRIBE", List.wrap(channels), nil, opts)
 
+  @doc """
+  Starts to listen to every channel whose name matches a pattern, or a list of patterns.
+
+  `*` stands for any text. The message tells the channel and the pattern. A message comes
+  twice if a pattern and a plain subscription both match. The option is `:timeout`.
+
+  ## Examples
+
+      {:ok, _} = FerricStore.PubSub.Session.psubscribe(session, "room:*")
+  """
   def psubscribe(session, patterns, opts \\ []),
     do: command(session, "PSUBSCRIBE", List.wrap(patterns), :psubscribe, opts)
 
+  @doc """
+  Stops listening by a pattern, by a list of them, or by all when none is given.
+
+  ## Examples
+
+      {:ok, _} = FerricStore.PubSub.Session.punsubscribe(session, "room:*")
+  """
   def punsubscribe(session, patterns \\ [], opts \\ []),
     do: command(session, "PUNSUBSCRIBE", List.wrap(patterns), nil, opts)
 
+  @doc """
+  Starts to listen to a shard channel or a list of them.
+
+  Gets what `FerricStore.PubSub.spublish/4` sends, and nothing of `publish/4`. In a
+  cluster, open the session to the node that holds the channel. The option is `:timeout`.
+
+  Needs FerricStore 0.12 or newer.
+
+  ## Examples
+
+      {:ok, _} = FerricStore.PubSub.Session.ssubscribe(session, "room:7")
+  """
   def ssubscribe(session, channels, opts \\ []),
     do: command(session, "SSUBSCRIBE", List.wrap(channels), :ssubscribe, opts)
 
+  @doc """
+  Stops listening to a shard channel, to a list of them, or to all when none is given.
+
+  Needs FerricStore 0.12 or newer.
+
+  ## Examples
+
+      {:ok, _} = FerricStore.PubSub.Session.sunsubscribe(session, "room:7")
+  """
   def sunsubscribe(session, channels \\ [], opts \\ []),
     do: command(session, "SUNSUBSCRIBE", List.wrap(channels), nil, opts)
 
+  @doc """
+  Takes the next message, waiting for it if there is none.
+
+  Returns `{:ok, message}`, `{:error, :timeout}` after `timeout` milliseconds (`5_000`
+  unless given; `:infinity` waits for ever), `{:error, :closed}` for a closed session, or
+  another `{:error, reason}` when the connection broke.
+
+  ## Examples
+
+      case FerricStore.PubSub.Session.recv(session, 100) do
+        {:ok, message} -> message.payload
+        {:error, :timeout} -> nil
+      end
+  """
   @spec recv(pid(), timeout()) :: {:ok, Message.t()} | {:error, term()}
   def recv(session, timeout \\ @default_timeout) when is_pid(session) do
     GenServer.call(session, {:recv, timeout}, PushOptions.call_timeout(timeout))
@@ -62,8 +170,29 @@ defmodule FerricStore.PubSub.Session do
     :exit, _reason -> {:error, :closed}
   end
 
+  @doc """
+  Turns the session into a stream of messages.
+
+  The same as `FerricStore.PubSub.stream/2`, which describes the options.
+
+  ## Examples
+
+      session
+      |> FerricStore.PubSub.Session.stream(timeout: 100)
+      |> Enum.take(10)
+  """
   defdelegate stream(session, opts \\ []), to: PubSub
 
+  @doc """
+  Ends the subscriptions and closes the connection. Returns `:ok`, also if it was closed.
+
+  A process that waits in `recv/2` gets `{:error, :closed}`. `timeout` is how many
+  milliseconds this may take, `5_000` unless given.
+
+  ## Examples
+
+      :ok = FerricStore.PubSub.Session.close(session)
+  """
   @spec close(pid(), timeout()) :: :ok
   def close(session, timeout \\ @default_timeout) when is_pid(session) do
     GenServer.call(session, {:close, timeout}, PushOptions.call_timeout(timeout))

@@ -1,5 +1,7 @@
 defmodule FerricStore.Flow.QueryIndexBuild do
-  @moduledoc "Durable build progress for an index generation."
+  @moduledoc """
+  How far a server got with building an index. Part of a `FerricStore.Flow.QueryIndex`.
+  """
 
   @enforce_keys [
     :scope,
@@ -14,6 +16,18 @@ defmodule FerricStore.Flow.QueryIndexBuild do
   ]
   defstruct @enforce_keys
 
+  @typedoc """
+  The progress of a build.
+
+    * `:completed_shards`, `:total_shards` - how many shards are done, and how many there
+      are.
+    * `:current_phases` - what the shards are doing now; `["done"]` when all are ready.
+    * `:phase_counts` - how many shards are in each phase.
+    * `:scanned_records` - how many Flows were read for it.
+    * `:written_entries`, `:written_bytes` - how much was written.
+    * `:scope` - what the numbers are about, as a name of the server.
+    * `:raw` - what the server sent.
+  """
   @type t :: %__MODULE__{
           scope: binary(),
           phase_counts: %{binary() => non_neg_integer()},
