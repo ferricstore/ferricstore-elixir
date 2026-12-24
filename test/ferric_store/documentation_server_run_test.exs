@@ -36,7 +36,6 @@ defmodule FerricStore.DocumentationServerRunTest do
     "FerricStore.SDK.Admin.cluster_failover/3" => "a cluster of two nodes",
     "FerricStore.SDK.Admin.cluster_promote/3" => "a cluster of two nodes",
     "FerricStore.SDK.Admin.cluster_demote/3" => "a cluster of two nodes",
-    "FerricStore.SDK.Admin.cluster_features/3" => "FerricStore 0.12",
     "FerricStore.SDK.Admin.cluster_features_raise/3" => "a server to change for good",
     "FerricStore.SDK.ensure_namespace/4" => "a server with namespace management",
     "FerricStore.SDK.get_namespace/3" => "a server with namespace management",
@@ -57,6 +56,16 @@ defmodule FerricStore.DocumentationServerRunTest do
     "FerricStore.SDK.invocation_get/3" => "FerricStore Enterprise",
     "FerricStore.SDK.invocation_partition_list/3" => "FerricStore Enterprise"
   }
+
+  # Commands that came with FerricStore 0.12.
+  @since_0_12 [
+    "FerricStore.SDK.Admin.cluster_features/3",
+    "FerricStore.PubSub.spublish/4",
+    "FerricStore.PubSub.shard_channels/3",
+    "FerricStore.PubSub.shard_numsub/3",
+    "FerricStore.PubSub.Session.ssubscribe/3",
+    "FerricStore.PubSub.Session.sunsubscribe/3"
+  ]
 
   # What has to be there before an example, by function name or `Module.function`.
   # Keys that an example names are deleted first.
@@ -90,14 +99,18 @@ defmodule FerricStore.DocumentationServerRunTest do
     System.put_env("FERRICSTORE_URL", @url)
     {:ok, client} = FerricStore.start_link(url: @url)
     on_exit(fn -> FerricStore.close(client) end)
-    {:ok, client: client}
+    {:ok, client: client, unknown: unknown_commands(client)}
   end
 
   for module <- @modules do
-    test "the examples of #{inspect(module)} do what they show", %{client: client} do
+    test "the examples of #{inspect(module)} do what they show", %{
+      client: client,
+      unknown: unknown
+    } do
       problems =
         for {label, codes} <- ExampleRunner.examples(unquote(module)),
             not is_map_key(@not_run, label),
+            label not in unknown,
             codes = Enum.map(codes, &at_test_server/1),
             {:error, reason} <- [run(client, label, codes)],
             do: "#{label}: #{reason}"
@@ -114,6 +127,13 @@ defmodule FerricStore.DocumentationServerRunTest do
   test "every example that is not run exists" do
     labels = for module <- @modules, {label, _codes} <- ExampleRunner.examples(module), do: label
     assert Map.keys(@not_run) -- labels == []
+    assert @since_0_12 -- labels == []
+  end
+
+  defp unknown_commands(client) do
+    info = FerricStore.command(client, "INFO", ["server"])
+    [_line, version] = Regex.run(~r/ferricstore_version:(\S+)/, info)
+    if Version.match?(version, ">= 0.12.0"), do: [], else: @since_0_12
   end
 
   defp at_test_server(code) do

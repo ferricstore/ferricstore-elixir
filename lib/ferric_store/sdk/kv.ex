@@ -377,8 +377,12 @@ defmodule FerricStore.SDK.KV do
     * `{:ok, ["hit", value]}` - the value is there.
     * `{:ok, ["compute", hint, token]}` - you are the one. Make the value and call
       `fetch_or_compute_result/6` with the `token`, or `fetch_or_compute_error/5`
-      if it cannot be made. The server waits 30 seconds for you, then it picks
-      another caller.
+      if it cannot be made. The server waits 30 seconds for you, and refuses a value
+      that comes later.
+    * `{:error, %{"message" => message}}` - you waited for nothing. The message is that
+      of `fetch_or_compute_error/5`, `"compute owner terminated"` when the caller who
+      computed has lost its connection, or `":timeout"` after the 30 seconds. Call
+      again; you may be the one then.
 
   `ttl_ms` is how long the value should be kept, in milliseconds. Those who wait do
   so within their own `:timeout`, so give more than the work takes.

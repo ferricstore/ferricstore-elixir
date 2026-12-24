@@ -517,9 +517,9 @@ defmodule FerricStore.SDK do
 
   ## Examples
 
-      {:ok, ["compute", _hint, token]} = FerricStore.SDK.fetch_or_compute(client, "page:home", 60_000)
-      html = MyApp.Pages.render("home")
-      {:ok, :ok} = FerricStore.SDK.fetch_or_compute_result(client, "page:home", token, html, 60_000)
+      {:ok, ["compute", _hint, token]} = FerricStore.SDK.fetch_or_compute(client, "page:shop", 60_000)
+      html = MyApp.Pages.render("shop")
+      {:ok, :ok} = FerricStore.SDK.fetch_or_compute_result(client, "page:shop", token, html, 60_000)
   """
   defdelegate fetch_or_compute_result(client, key, token, value, ttl_ms, opts \\ []), to: KV
 
@@ -530,8 +530,8 @@ defmodule FerricStore.SDK do
 
   ## Examples
 
-      {:ok, ["compute", _hint, token]} = FerricStore.SDK.fetch_or_compute(client, "page:home", 60_000)
-      {:ok, :ok} = FerricStore.SDK.fetch_or_compute_error(client, "page:home", token, "template is broken")
+      {:ok, ["compute", _hint, token]} = FerricStore.SDK.fetch_or_compute(client, "page:news", 60_000)
+      {:ok, :ok} = FerricStore.SDK.fetch_or_compute_error(client, "page:news", token, "template is broken")
   """
   defdelegate fetch_or_compute_error(client, key, token, message, opts \\ []), to: KV
 

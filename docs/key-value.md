@@ -210,7 +210,7 @@ html =
 ```
 
 If the work fails, call `KV.fetch_or_compute_error/5`, so that the others do not wait for nothing.
-The server gives the one that computes 30 seconds.
+The one that computes has 30 seconds. After that, or when it loses its connection, those who wait get an error; let them ask again.
 
 ## Publish and subscribe
 

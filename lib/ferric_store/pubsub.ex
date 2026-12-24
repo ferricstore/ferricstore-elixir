@@ -21,6 +21,7 @@ defmodule FerricStore.PubSub do
   There are two kinds of channels. A message to a plain channel goes to every node of a
   cluster. A message to a *shard channel* stays on the node that holds the channel's
   name, which is cheaper in a large cluster. The two do not see each other's messages.
+  Shard channels need FerricStore 0.12 or newer.
   """
 
   alias FerricStore.Client
@@ -54,6 +55,8 @@ defmodule FerricStore.PubSub do
 
   Listeners use `FerricStore.PubSub.Session.ssubscribe/3`. The options are those of
   `publish/4`.
+
+  Needs FerricStore 0.12 or newer.
 
   ## Examples
 
@@ -103,7 +106,7 @@ defmodule FerricStore.PubSub do
   def numpat(client, opts \\ []), do: Client.command(client, "PUBSUB", ["NUMPAT"], opts)
 
   @doc """
-  Lists the shard channels that somebody listens to.
+  Lists the shard channels that somebody listens to. Needs FerricStore 0.12 or newer.
 
   ## Examples
 
@@ -117,6 +120,8 @@ defmodule FerricStore.PubSub do
 
   @doc """
   Counts the listeners of shard channels, as `[channel, count, channel, count, ...]`.
+
+  Needs FerricStore 0.12 or newer.
 
   ## Examples
 
