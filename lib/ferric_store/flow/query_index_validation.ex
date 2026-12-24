@@ -1,5 +1,8 @@
 defmodule FerricStore.Flow.QueryIndexValidation do
-  @moduledoc "Exact validation progress for an index generation."
+  @moduledoc """
+  How far a server got with checking an index against the Flows. Part of a
+  `FerricStore.Flow.QueryIndex`.
+  """
 
   @enforce_keys [
     :scope,
@@ -17,6 +20,21 @@ defmodule FerricStore.Flow.QueryIndexValidation do
   ]
   defstruct @enforce_keys
 
+  @typedoc """
+  The progress and result of a check.
+
+    * `:status` - how the check goes, or how it ended.
+    * `:mismatches` - how many entries did not fit their Flow. It should be `0`.
+    * `:failure_reason` - why the check failed, or `nil`.
+    * `:validated_at_ms` - when it was finished, in milliseconds since 1970, or `nil`.
+    * `:checked_records`, `:checked_entries` - how much was looked at.
+    * `:completed_shards`, `:total_shards` - how many shards are done, and how many there
+      are.
+    * `:current_phases` - what the shards are doing now.
+    * `:phase_counts` - how many shards are in each phase.
+    * `:scope` - what the numbers are about, as a name of the server.
+    * `:raw` - what the server sent.
+  """
   @type t :: %__MODULE__{
           scope: binary(),
           status: binary(),

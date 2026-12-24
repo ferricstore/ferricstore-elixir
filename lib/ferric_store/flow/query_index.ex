@@ -1,8 +1,9 @@
 defmodule FerricStore.Flow.QueryIndex do
   @moduledoc """
-  Stable identity and query-relevant storage metadata for one index generation.
+  One index that queries can use. Part of a `FerricStore.Flow.QueryIndexStatus`.
 
-  Lifecycle progress and statistics are decoded into bounded typed sections.
+  For most purposes `:id`, `:fields` and `:queryable` are enough. The rest is for operators
+  who watch an index being built or removed.
   """
 
   alias FerricStore.Flow.{
@@ -36,6 +37,27 @@ defmodule FerricStore.Flow.QueryIndex do
   ]
   defstruct @enforce_keys
 
+  @typedoc """
+  An index.
+
+    * `:id` - its name.
+    * `:queryable` - whether queries use it now.
+    * `:state` - where it is in its life; `"active"` when it is in use.
+    * `:fields` - what it finds Flows by, in order, as `FerricStore.Flow.QueryIndexField`s. A
+      query uses it when it names the first ones.
+    * `:source` - what it lists: `"runs"` are Flows.
+    * `:version`, `:build_id` - which generation of the index this is.
+    * `:covering_fields` - fields that it can return without reading the Flow.
+    * `:count_prefixes` - for how many leading fields it has exact counts.
+    * `:workloads` - names of the kinds of query it is there for.
+    * `:coverage` - a `FerricStore.Flow.QueryIndexCoverage`: how much of the data is in it.
+    * `:build` - a `FerricStore.Flow.QueryIndexBuild`: how far building it got.
+    * `:validation` - a `FerricStore.Flow.QueryIndexValidation`: how far checking it got.
+    * `:retirement` - a `FerricStore.Flow.QueryIndexRetirement`: how far removing it got.
+    * `:statistics` - a `FerricStore.Flow.QueryIndexStatistics`: how fresh its numbers are.
+    * `:format` - a `FerricStore.Flow.QueryIndexFormat`: how it is stored.
+    * `:raw` - what the server sent.
+  """
   @type t :: %__MODULE__{
           id: binary(),
           version: pos_integer(),

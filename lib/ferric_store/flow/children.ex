@@ -1,14 +1,31 @@
 defmodule FerricStore.Flow.Children do
   @moduledoc """
-  Fan-out and fan-in for claimed Flows.
+  Lets a Flow start others and wait until they are done.
 
-  `wait_for_children/4` creates child Flows and parks the claimed parent in
-  `wait_state` in one fenced `FLOW.SPAWN_CHILDREN`. The parent waits without a
-  lease. FerricStore moves it to `success` once the group resolves, or to
-  `failure` at the first failed child unless `on_child_failed: :ignore`. Claim
-  the success state as usual and read the children with `child_results/3`.
+  An order with a parcel for each warehouse, a book with a Flow for each chapter, a
+  question that three models answer. The server counts the children and moves the parent on
+  when the last one ends, so nobody has to ask again and again.
 
-  Fan-in needs FerricStore 0.11.19 or newer.
+      [job] = FerricStore.Flow.claim_due(client, "order", worker: "w1", state: "paid")
+
+      "OK" =
+        FerricStore.Flow.Children.wait_for_children(
+          client,
+          job,
+          [%{id: "parcel-1", type: "parcel"}, %{id: "parcel-2", type: "parcel"}],
+          wait_state: "packing",
+          success: "packed",
+          failure: "needs_help"
+        )
+
+  Workers claim the parcels like any other Flow. When both are completed, the order is in
+  the state `packed`, and whoever claims it there reads the results with `child_results/3`.
+
+  `FerricStore.Workflow.wait_for_children/4` and `FerricStore.Workflow.child_results/3` are
+  the same with the codec of a workflow, and `FerricStore.Workflow.Worker` does it for a
+  handler that returns `{:wait_for_children, children, opts}`.
+
+  Needs ferricstore2, or FerricStore 0.11.19 and later.
   """
 
   alias FerricStore.Codec.Raw
@@ -19,14 +36,65 @@ defmodule FerricStore.Flow.Children do
   @transport [:timeout]
 
   @doc """
-  Creates `children` and parks the claimed `job` until they finish.
+  Creates children for a claimed Flow, and lets it wait for them.
 
-  Each child is a map or keyword list with `:id`, `:type`, and optional
-  `:payload` (encoded with `:codec`) and `:partition_key`. Options:
-  `:wait_state`, `:success`, and `:failure` (required), `:group_id`
-  (`"default"`), `:wait` (`:all` or `:any`), `:on_child_failed`
-  (`:fail_parent` or `:ignore`), `:on_parent_closed` (`:cancel_children` or
-  `:abandon_children`), `:max_active_ms`, `:codec`, `:now_ms`, and `:timeout`.
+  Children and the wait are one write: all of it happens, or none. The parent gives up its
+  lease and waits in `:wait_state` without a worker.
+
+  `job` is the claimed parent, a map from a claim. `children` is a list with at least one,
+  each a map or a keyword list:
+
+    * `:id`, `:type` - required, as in `FerricStore.Flow.create/3`.
+    * `:payload`, `:state`, `:partition_key`, `:priority`, `:run_at_ms`, `:attributes`,
+      `:values`, `:value_refs` - as in `FerricStore.Flow.create/3`. Unless a child names a
+      partition, it goes into that of the parent.
+
+  ## Options
+
+    * `:wait_state` - the state that the parent waits in. Choose one that no worker claims.
+      Required.
+    * `:success` - the state that the parent goes to when it need not wait any longer.
+      Required.
+    * `:failure` - the state that it goes to when a child failed and that counts. Required.
+    * `:wait` - `:all`, the default, waits until every child has ended. `:any` waits until
+      one is completed.
+    * `:on_child_failed` - `:fail_parent`, the default: the first child that fails sends the
+      parent to `:failure`. `:ignore`: a failed child counts as ended.
+    * `:on_parent_closed` - what happens to the children when the parent ends first:
+      `:cancel_children`, the default, or `:abandon_children`, which lets them go on.
+    * `:group_id` - a name for these children, `"default"` unless given. A Flow that fans
+      out a second time needs another name for it.
+    * `:max_active_ms`, `:retention_ttl_ms`, `:attributes`, `:values`, `:value_refs` - for
+      every child, as in `FerricStore.Flow.create/3`.
+    * `:codec` - for the payloads and values of the children, `FerricStore.Codec.Raw` unless
+      given.
+    * `:now_ms` - for tests; leave it out.
+    * `:timeout` - milliseconds to wait for the answer, `5_000` unless given.
+
+  Returns `"OK"`. After a timeout you can call it again with the same children: that makes
+  nothing new. These errors are worth knowing:
+
+    * `ERR flow child group idempotency conflict` - this Flow has a group of that name
+      already, with other children.
+    * `ERR flow already exists` - the id of a child is taken.
+    * `ERR stale flow lease` - the lease of the parent ran out.
+
+  ## Examples
+
+      # Ask two models. The first answer is enough.
+      "OK" =
+        FerricStore.Flow.Children.wait_for_children(
+          client,
+          job,
+          for model <- ["small", "large"] do
+            %{id: job["id"] <> ":" <> model, type: "model_call", payload: "Why is the sky blue?"}
+          end,
+          wait: :any,
+          on_child_failed: :ignore,
+          wait_state: "asked",
+          success: "answered",
+          failure: "no_answer"
+        )
   """
   @spec wait_for_children(pid(), map(), [map() | keyword()], keyword()) ::
           term() | {:error, FerricStore.Error.t()}
@@ -41,12 +109,27 @@ defmodule FerricStore.Flow.Children do
   end
 
   @doc """
-  Reads one of a parent's child groups: each child's status and its decoded
-  result or error, ordered by child id. Returns `nil` when the parent or the
-  group does not exist.
+  Reads a group of children: how each one ended, and its result or error.
 
-  Options: `:group_id` (`"default"`), `:partition_key`, `:codec`, `:max_bytes`,
-  and `:timeout`.
+  Call it when the parent goes on. It asks the server twice, for the parent and for the
+  contents.
+
+  ## Options
+
+    * `:partition_key` - the partition of the parent.
+    * `:group_id` - which group, `"default"` unless given.
+    * `:codec` - for the results and errors, `FerricStore.Codec.Raw` unless given.
+    * `:max_bytes` - the largest result to read, `65_536` unless given. One that is larger
+      makes the whole call an error, so give enough.
+    * `:timeout` - milliseconds to wait for each answer, `5_000` unless given.
+
+  Returns a `FerricStore.Flow.ChildGroupResults`, or `nil` when there is no such Flow or it
+  has no such group.
+
+  ## Examples
+
+      group = FerricStore.Flow.Children.child_results(client, "order-1001")
+      labels = for %{status: "completed"} = child <- group.children, do: child.result
   """
   @spec child_results(pid(), binary(), keyword()) ::
           ChildGroupResults.t() | nil | {:error, FerricStore.Error.t()}

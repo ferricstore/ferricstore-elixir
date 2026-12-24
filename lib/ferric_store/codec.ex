@@ -61,7 +61,19 @@ end
 
 defmodule FerricStore.Codec.Raw do
   @moduledoc """
-  Raw binary codec. Non-binary values are converted with `to_string/1`.
+  Stores binaries as they are. This is the codec of a queue or workflow unless you
+  choose another.
+
+  Use it when you encode the content yourself, or when it is a file or plain text.
+  Numbers and atoms are stored as text and come back as text: `42` is read as `"42"`.
+  A map, a tuple or a list that is not text cannot be stored; the call that needed it
+  returns `{:flow_codec_encode_failed, FerricStore.Codec.Raw}`.
+
+      iex> FerricStore.Codec.Raw.encode("3 books")
+      "3 books"
+
+      iex> FerricStore.Codec.Raw.encode(42)
+      "42"
   """
 
   @behaviour FerricStore.Codec
@@ -76,10 +88,18 @@ end
 
 defmodule FerricStore.Codec.Term do
   @moduledoc """
-  Erlang external term codec for Elixir-only applications.
+  Stores any Elixir term, for programs that are Elixir on both sides.
 
-  Use this when producers and workers are Elixir services. For cross-language
-  workflows, prefer an explicit JSON/MessagePack codec in your application.
+  Atoms, tuples, dates and structs come back as they were. Workers in another language
+  cannot read it; use `FerricStore.Codec.JSON` for those.
+
+  Reading is strict. An atom that this node has never seen, compressed terms and extra
+  bytes at the end are refused with an `ArgumentError`, so stored bytes cannot fill the
+  atom table.
+
+      iex> bytes = FerricStore.Codec.Term.encode({:ship, ~D[2026-01-31]})
+      iex> FerricStore.Codec.Term.decode(bytes)
+      {:ship, ~D[2026-01-31]}
   """
 
   @behaviour FerricStore.Codec
@@ -101,8 +121,14 @@ end
 
 defmodule FerricStore.Codec.JSON do
   @moduledoc """
-  Cross-language JSON codec backed by `Jason`, matching `JsonCodec` in the
-  Python and TypeScript SDKs.
+  Stores values as JSON, for workers in several languages.
+
+  It writes what `JsonCodec` of the Python and TypeScript SDKs reads. Keys and atoms
+  come back as text, and a value that JSON cannot hold, such as a tuple, is refused.
+
+      iex> bytes = FerricStore.Codec.JSON.encode(%{order: 1001, items: ["book"]})
+      iex> FerricStore.Codec.JSON.decode(bytes)
+      %{"order" => 1001, "items" => ["book"]}
   """
 
   @behaviour FerricStore.Codec

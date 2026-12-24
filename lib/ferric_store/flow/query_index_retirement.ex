@@ -1,5 +1,7 @@
 defmodule FerricStore.Flow.QueryIndexRetirement do
-  @moduledoc "Durable cleanup progress for a retiring index generation."
+  @moduledoc """
+  How far a server got with removing an old index. Part of a `FerricStore.Flow.QueryIndex`.
+  """
 
   @enforce_keys [
     :status,
@@ -14,6 +16,18 @@ defmodule FerricStore.Flow.QueryIndexRetirement do
   ]
   defstruct @enforce_keys
 
+  @typedoc """
+  The progress of a removal. All but `:status` are `nil` for an index that is in use.
+
+    * `:status` - `"not_applicable"` for an index that is in use, else how the removal goes.
+    * `:completed_shards`, `:total_shards` - how many shards are done, and how many there
+      are.
+    * `:current_phases` - what the shards are doing now.
+    * `:phase_counts` - how many shards are in each phase.
+    * `:deleted_entries`, `:deleted_bytes` - how much was removed.
+    * `:rewritten_reverse_rows` - how many Flows had their way back to the index updated.
+    * `:raw` - what the server sent.
+  """
   @type t :: %__MODULE__{
           status: binary(),
           phase_counts: %{binary() => non_neg_integer()} | nil,
