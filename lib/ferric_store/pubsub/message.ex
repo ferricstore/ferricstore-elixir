@@ -1,10 +1,18 @@
 defmodule FerricStore.PubSub.Message do
-  @moduledoc """
-  A Pub/Sub message received on a `FerricStore.PubSub.Session`.
+  @moduledoc ~S"""
+  A message that a `FerricStore.PubSub.Session` received.
 
-  `kind` is `:message` for channel subscriptions (`SUBSCRIBE`), `:pmessage` for
-  pattern subscriptions (`PSUBSCRIBE`), and `:smessage` for sharded Pub/Sub
-  subscriptions (`SSUBSCRIBE`).
+      {:ok, %FerricStore.PubSub.Message{} = message} = FerricStore.PubSub.Session.recv(session)
+
+      IO.puts("#{message.channel}: #{message.payload}")
+
+  ## Fields
+
+    * `:payload` - what was sent, decoded with the codec of the session.
+    * `:channel` - the channel it was sent to.
+    * `:pattern` - the pattern that matched, for a subscription by pattern, else `nil`.
+    * `:kind` - which subscription it came by: `:message` for a channel, `:pmessage` for a
+      pattern, `:smessage` for a shard channel.
   """
 
   alias FerricStore.Codec.Raw
@@ -13,7 +21,14 @@ defmodule FerricStore.PubSub.Message do
   @enforce_keys [:kind, :channel, :payload]
   defstruct [:kind, :channel, :pattern, :payload]
 
+  @typedoc """
+  Which subscription a message came by: to a channel, by pattern, or to a shard channel.
+  """
   @type kind :: :message | :pmessage | :smessage
+
+  @typedoc """
+  A message. The fields are described [above](#module-fields).
+  """
   @type t :: %__MODULE__{
           kind: kind(),
           channel: binary(),
@@ -21,6 +36,22 @@ defmodule FerricStore.PubSub.Message do
           payload: term()
         }
 
+  @doc """
+  Turns what the server sends into a message.
+
+  The session does this. It is here for tools that read the connection themselves.
+  `codec` decodes the payload, `FerricStore.Codec.Raw` unless given. Returns
+  `{:ok, message}`, or `:ignore` for something that is not a message, such as the answer
+  to a subscription.
+
+  ## Examples
+
+      iex> {:ok, message} = FerricStore.PubSub.Message.decode(["message", "prices", "mug"])
+      iex> {message.kind, message.channel, message.payload}
+      {:message, "prices", "mug"}
+      iex> FerricStore.PubSub.Message.decode(["subscribe", "prices", 1])
+      :ignore
+  """
   @spec decode(term(), module()) :: {:ok, t()} | :ignore
   def decode(frame, codec \\ Raw)
 

@@ -1,6 +1,14 @@
 defmodule FerricStore.Types do
   @moduledoc """
-  Helpers for reading and normalizing native protocol maps.
+  Reads and prepares the maps that go to and come from the server.
+
+  Maps of the server have text keys. `get/3` reads them without making atoms, and
+  `normalize_map_result/1` turns your own atom keys into text. The SDK does this for
+  every payload; you need the module only when you build requests for
+  `FerricStore.SDK.request/4` yourself.
+
+      record = %{"id" => "order-1001", "state" => "paid"}
+      "paid" = FerricStore.Types.get(record, :state)
   """
 
   alias FerricStore.{DeadlineBudget, FailureFormatter, RequestLimits}
@@ -9,6 +17,21 @@ defmodule FerricStore.Types do
   @max_collection_items RequestLimits.max_batch_items()
   @max_value_depth 64
 
+  @doc """
+  Reads a field of a map, whether its key is a text or an atom.
+
+  `key` is either too. Returns `default`, `nil` unless given, when the field is missing
+  or `map` is not a map.
+
+  ## Examples
+
+      iex> FerricStore.Types.get(%{"state" => "paid"}, :state)
+      "paid"
+      iex> FerricStore.Types.get(%{state: "paid"}, "state")
+      "paid"
+      iex> FerricStore.Types.get(%{}, :state, "unknown")
+      "unknown"
+  """
   def get(map, key, default \\ nil)
 
   def get(map, key, default) when is_map(map) and is_atom(key),
@@ -23,6 +46,17 @@ defmodule FerricStore.Types do
 
   def get(_map, _key, default), do: default
 
+  @doc """
+  Turns the atom keys of a map into text, at every level. Raises if it cannot.
+
+  Values stay as they are. Raises `ArgumentError` for two keys that become the same text,
+  or for a key that is neither a text nor an atom.
+
+  ## Examples
+
+      iex> FerricStore.Types.normalize_map(%{type: "order", attributes: %{region: "eu"}})
+      %{"type" => "order", "attributes" => %{"region" => "eu"}}
+  """
   def normalize_map(value) when is_map(value) or is_list(value) do
     case normalize_map_result(value) do
       {:ok, normalized} -> normalized
@@ -48,6 +82,18 @@ defmodule FerricStore.Types do
   def normalize_map_keys_result(value, %DeadlineBudget{} = budget) when is_map(value),
     do: MapKeyNormalizer.normalize(value, budget)
 
+  @doc """
+  Turns the atom keys of a map into text, at every level.
+
+  Like `normalize_map/1`, but returns `{:ok, map}` or `{:error, reason}` and does not
+  raise.
+
+  ## Examples
+
+      iex> FerricStore.Types.normalize_map_result(%{type: "order"})
+      {:ok, %{"type" => "order"}}
+      iex> {:error, _reason} = FerricStore.Types.normalize_map_result(%{:type => 1, "type" => 2})
+  """
   def normalize_map_result(value), do: ValueNormalizer.normalize(value)
 
   @doc false

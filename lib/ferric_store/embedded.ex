@@ -1,31 +1,35 @@
 defmodule FerricStore.Embedded do
   @moduledoc """
-  Starts an embedded `ferricstore2` node and returns a connected FerricStore
-  client whose `FerricStore.close/2` also stops the embedded node cleanly.
+  Runs a ferricstore2 node as a child process of this application, with a client that
+  is connected to it.
 
-  ## Options
+  Use it for development, for tests, and for an application on one machine that needs
+  durable work but no server to look after. `FerricStore.embedded/1` is the short form.
 
-  Node options (handled by `FerricStore.EmbeddedNode`):
+      {:ok, client} = FerricStore.Embedded.start_link(data_dir: "./.ferricstore")
 
-    * `:data_dir` (required) — durable data directory created if missing.
-    * `:binary_path` — explicit path to `ferricstore2`; falls back to
-      `FERRICSTORE_BINARY` and then `PATH`.
-    * `:client_clock` — boolean (default `false`); leave `false` in production
-      and enable only for deterministic tests supplying `now_ms`.
-    * `:max_in_flight_bytes` — integer `1..0xFFFF_FFFF` (default 64 MiB), passed
-      as `--max-node-inbound-bytes`.
-    * `:node_args` — extra CLI flags (list of strings) appended to `ferricstore2`.
-    * `:start_timeout` — milliseconds to wait for `READY` (default `30_000`).
-    * `:stop_timeout` — milliseconds to wait after `SIGTERM` (default `10_000`).
+      emails = FerricStore.Queue.new(client, "email")
+      FerricStore.Queue.enqueue(emails, "welcome:user-42", payload: "user-42")
 
-  All other keyword options are forwarded to the connected native client.
+      :ok = FerricStore.close(client)
 
-  ## Scope
+  What a call wrote is in `:data_dir` when the call returns, and is there after a
+  restart, a crash included. The node listens on `127.0.0.1`, on a port it picks.
+  `FerricStore.close/1` stops it, and so does the end of this BEAM, `kill -9` included.
 
-  Embedded `ferricstore2` nodes serve the Flow API (queues, workflows,
-  `FLOW.QUERY`, `FLOW.HISTORY`, named values, schedules, governance/policies,
-  and forks). They do not serve Redis-compatible KV/data structures, Streams,
-  Pub/Sub, transactions, or legacy `FERRICSTORE.TELEMETRY` commands.
+  Only one node can have a directory open. Two applications that share work need a
+  server of their own; the functions are the same.
+
+  ## The program
+
+  The SDK does not contain the program `ferricstore2`. It looks for it in this order:
+  the option `:binary_path`, the environment variable `FERRICSTORE_BINARY`, and
+  `ferricstore2` on the `PATH`.
+
+  ## What it can do
+
+  Everything about Flows: queues, workflows, queries, history, schedules, limits. It has
+  no key-value functions, no Pub/Sub and no cluster commands of FerricStore.
   """
 
   alias FerricStore.EmbeddedNode
@@ -37,6 +41,36 @@ defmodule FerricStore.Embedded do
     ClientSupervisor
   }
 
+  @doc """
+  Starts a node and returns `{:ok, client}` once it answers.
+
+  It takes these options; any other goes to the client, see `FerricStore.start_link/1`.
+
+    * `:data_dir` - the directory for the data. Required. Made if it is not there.
+    * `:binary_path` - where the program is. Without it, see above.
+    * `:start_timeout` - milliseconds the node may take to start, `30_000` unless given.
+      Opening a large directory takes longer.
+    * `:stop_timeout` - milliseconds the node may take to stop, `10_000` unless given.
+      Then it is killed, which loses nothing that was answered.
+    * `:max_in_flight_bytes` - how many bytes of requests the node takes in at a time,
+      64 MiB unless given. Above it a call returns a `:busy` error.
+    * `:client_clock` - `true` lets a call set its own `:now_ms`, so that a test can move
+      the time. `false` unless given. Never use it in production.
+    * `:node_args` - more arguments for the program, as a list of texts.
+
+  Returns `{:error, {:binary_not_found, message}}` without a program,
+  `{:error, {:node_exited_before_ready, status, output}}` when the node could not
+  start, for example because the directory is in use, and `{:error, {:start_timeout, _}}`
+  when it took too long.
+
+  ## Examples
+
+      case FerricStore.Embedded.start_link(data_dir: "./.ferricstore") do
+        {:ok, client} -> client
+        {:error, {:binary_not_found, message}} -> raise message
+        {:error, reason} -> raise "the node did not start: " <> inspect(reason)
+      end
+  """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts) when is_list(opts) do
     {node_opts, client_opts} = Keyword.split(opts, EmbeddedNode.option_keys())
@@ -48,7 +82,17 @@ defmodule FerricStore.Embedded do
 
   def start_link(opts), do: {:error, {:invalid_client_option, :options, opts}}
 
-  @doc "Returns the `ferric://` URL of an embedded client started with `FerricStore.embedded/1`."
+  @doc """
+  Returns the address of the node behind an embedded client.
+
+  For a second client, or for another program on this machine that shall use the same
+  node. Raises `ArgumentError` for a client that has no node of its own.
+
+  ## Examples
+
+      {:ok, client} = FerricStore.embedded(data_dir: "./.ferricstore")
+      "ferric://127.0.0.1:" <> _port = FerricStore.Embedded.url(client)
+  """
   @spec url(pid()) :: binary()
   def url(client) when is_pid(client) do
     case Enum.find(

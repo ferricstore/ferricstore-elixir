@@ -44,10 +44,13 @@ defmodule FerricStore.SDK.KV do
     * `{:batch_too_large, details}` - more than 100,000 keys, pairs or members.
     * `{:cross_slot_keys, operation}` - the keys of a write are not together; see
       [Keys and values](#module-keys-and-values).
-    * `{:error, "WRONGTYPE ..."}` - the key holds another type, for example a list
+    * A map with `"message"`, `"code"`, `"retryable"`, `"safe_to_retry"` and
+      `"retry_after_ms"` - the server refused the command. A message that starts
+      with `WRONGTYPE` means that the key holds another type, for example a list
       where the command needs a hash.
-    * `{:error, message}`, `{:busy, details}` or `{:noperm, message}` - the server
-      refused the command: a bad value, too much load, or no permission.
+    * `{:busy, details}` - the server has too much to do. Wait for
+      `details["retry_after_ms"]` milliseconds.
+    * `{:noperm, details}` - the user of this client may not do that.
     * `:timeout`, `{:connect_failed, reason}` and `{:transport_failed, reason}` -
       no answer came. Repeat a read freely, and a write if doing it twice is
       harmless.
@@ -65,8 +68,8 @@ defmodule FerricStore.SDK.KV do
   Reads the value of a key.
 
   Returns `{:ok, value}`, and `{:ok, nil}` for a key that is missing or expired. A
-  key that holds a hash, a list or a set answers with a `WRONGTYPE` error. To read
-  several keys use `mget/3`, which needs one request.
+  key that holds a hash, a list or a set also reads as `nil`. For several keys use
+  `mget/3`, which needs one call.
 
   ## Examples
 
@@ -89,8 +92,8 @@ defmodule FerricStore.SDK.KV do
 
   At most one of these four, for the expiry:
 
-    * `:ttl` - milliseconds until the key expires. Without any of the four it
-      never does.
+    * `:ttl` - milliseconds until the key expires. `0`, or none of the four,
+      means never.
     * `:exat` - the time it expires, in seconds since 1970.
     * `:pxat` - the time it expires, in milliseconds since 1970.
     * `:keepttl` - `true` keeps the expiry time that the key has now.
@@ -102,8 +105,9 @@ defmodule FerricStore.SDK.KV do
     * `:get` - `true` returns the old value instead of `:ok`.
     * `:timeout`, `:call_timeout` - see the [module page](#module-options-that-every-function-takes).
 
-  Returns `{:ok, :ok}`. With `:nx` or `:xx` it is `{:ok, nil}` when nothing was
-  stored, and with `:get` it is `{:ok, old_value}`, or `{:ok, nil}` without one.
+  Returns `{:ok, :ok}`. With `:nx` or `:xx` it is `{:ok, true}` when the value was
+  stored and `{:ok, false}` when it was not. With `:get` it is `{:ok, old_value}`,
+  or `{:ok, nil}` when there was none.
 
   ## Examples
 
@@ -112,8 +116,8 @@ defmodule FerricStore.SDK.KV do
 
       # Handle a payment event once, even if the provider sends it again.
       case FerricStore.SDK.KV.set(client, "seen:evt_991", "1", nx: true, ttl: 86_400_000) do
-        {:ok, :ok} -> MyApp.Payments.apply_event("evt_991")
-        {:ok, nil} -> :already_handled
+        {:ok, true} -> MyApp.Payments.apply_event("evt_991")
+        {:ok, false} -> :already_handled
       end
   """
   @spec set(client(), binary(), binary(), keyword()) :: {:ok, term()} | {:error, term()}
@@ -266,7 +270,8 @@ defmodule FerricStore.SDK.KV do
   crashed holder does not block the others for ever.
 
   Returns `{:ok, :ok}`. When someone else holds the lock it returns an error at
-  once and does not wait.
+  once and does not wait. The same `owner` may take its lock again, which starts
+  the time anew.
 
   The lock can run out while the work still goes on. Call `extend/5` in time, and
   do not let the lock be the only guard of something that must never happen twice.
@@ -297,7 +302,7 @@ defmodule FerricStore.SDK.KV do
 
   ## Examples
 
-      case FerricStore.SDK.KV.unlock(client, "lock:nightly-report", "report-a1") do
+      case FerricStore.SDK.KV.unlock(client, "lock:nightly-report", "server-1:run-881") do
         {:ok, 1} -> :released
         {:error, _lost} -> :the_lock_ran_out_before_the_work_was_done
       end
@@ -315,7 +320,7 @@ defmodule FerricStore.SDK.KV do
 
   ## Examples
 
-      case FerricStore.SDK.KV.extend(client, "lock:nightly-report", "report-a1", 60_000) do
+      case FerricStore.SDK.KV.extend(client, "lock:nightly-report", "server-1:run-881", 60_000) do
         {:ok, 1} -> :go_on
         {:error, _lost} -> :stop
       end

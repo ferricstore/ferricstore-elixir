@@ -1,11 +1,24 @@
 defmodule FerricStore.EmbeddedNode do
   @moduledoc """
-  Runs a `ferricstore2` node as a managed child OS process on `127.0.0.1` with
-  an ephemeral port and durable `data_dir`.
+  Runs a ferricstore2 node as a child process, without a client.
 
-  The node runs with `FERRICSTORE_STOP_WITH_STDIN=true` over an Erlang port
-  pipe, so closing the node or terminating the BEAM (including `kill -9`) closes
-  stdin and stops the child cleanly without leaving `data_dir` locked.
+  `FerricStore.embedded/1` gives you the node and a client in one, and is what most
+  applications want. Use this module to give one node to several clients, for example
+  one for a whole test suite.
+
+      {:ok, node} = FerricStore.EmbeddedNode.start_link(data_dir: "./.ferricstore")
+      {:ok, client} = FerricStore.start_link(url: FerricStore.EmbeddedNode.url(node))
+
+      :ok = FerricStore.close(client)
+      :ok = FerricStore.EmbeddedNode.stop(node)
+
+  The process that you get holds the program at the end of a pipe. When it ends, or
+  when the whole BEAM is killed, the node stops and lets go of its directory.
+
+  The struct is the state of that process and not for callers. Its fields are `:port`,
+  the pipe; `:os_pid` and `:tcp_port`, the process id and the port of the node;
+  `:url`, its address; `:data_dir`, its directory; `:stop_timeout`, how long it may
+  take to stop; and `:stopped`, whether it has.
   """
 
   use GenServer
@@ -29,24 +42,93 @@ defmodule FerricStore.EmbeddedNode do
 
   defstruct [:port, :os_pid, :tcp_port, :url, :data_dir, :stop_timeout, stopped: false]
 
+  @doc """
+  The options of the node, as told apart from those of a client.
+
+  `FerricStore.embedded/1` takes both in one list and splits them with this.
+
+  ## Examples
+
+      iex> :data_dir in FerricStore.EmbeddedNode.option_keys()
+      true
+  """
   @spec option_keys() :: [atom()]
   def option_keys, do: @option_keys
 
+  @doc """
+  Starts a node, linked to the caller, and returns `{:ok, node}` once it answers.
+
+  Takes `:data_dir`, which is required, and the other options and errors that
+  `FerricStore.Embedded.start_link/1` describes, without those of the client.
+
+  ## Examples
+
+      {:ok, node} =
+        FerricStore.EmbeddedNode.start_link(data_dir: "./.ferricstore", start_timeout: 60_000)
+
+      :ok = FerricStore.EmbeddedNode.stop(node)
+  """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts) when is_list(opts), do: GenServer.start_link(__MODULE__, opts)
 
+  @doc """
+  Starts a node that is not linked to the caller.
+
+  For a node that shall outlive the process that starts it, such as one for a whole
+  test run. Stop it with `stop/2`. Options and errors are those of `start_link/1`.
+
+  ## Examples
+
+      {:ok, node} = FerricStore.EmbeddedNode.start(data_dir: "./.ferricstore")
+      :ok = FerricStore.EmbeddedNode.stop(node)
+  """
   @spec start(keyword()) :: GenServer.on_start()
   def start(opts) when is_list(opts), do: GenServer.start(__MODULE__, opts)
 
+  @doc """
+  Returns the address of the node, such as `"ferric://127.0.0.1:52114"`.
+
+  ## Examples
+
+      {:ok, client} = FerricStore.start_link(url: FerricStore.EmbeddedNode.url(node))
+  """
   @spec url(pid()) :: binary()
   def url(node) when is_pid(node), do: GenServer.call(node, :url)
 
+  @doc ~S"""
+  Returns the TCP port of the node, which it picks when it starts.
+
+  ## Examples
+
+      port = FerricStore.EmbeddedNode.port(node)
+      IO.puts("The node listens on 127.0.0.1:#{port}")
+  """
   @spec port(pid()) :: pos_integer()
   def port(node) when is_pid(node), do: GenServer.call(node, :port)
 
+  @doc """
+  Returns the process id of the node in the operating system, or `nil` if it is not known.
+
+  For looking at its memory and processor use.
+
+  ## Examples
+
+      pid = FerricStore.EmbeddedNode.os_pid(node)
+      {_usage, 0} = System.cmd("ps", ["-o", "rss=", "-p", to_string(pid)])
+  """
   @spec os_pid(pid()) :: pos_integer() | nil
   def os_pid(node) when is_pid(node), do: GenServer.call(node, :os_pid)
 
+  @doc """
+  Stops the node and waits until it has ended. Returns `:ok`, also if it had ended before.
+
+  The node finishes what it is doing and closes its files. `timeout` is how many
+  milliseconds the caller waits, `10_000` unless given.
+
+  ## Examples
+
+      :ok = FerricStore.EmbeddedNode.stop(node)
+  """
   @spec stop(pid(), timeout()) :: :ok
   def stop(node, timeout \\ @default_stop_timeout) when is_pid(node) do
     GenServer.stop(node, :normal, timeout + 5_000)
@@ -54,6 +136,18 @@ defmodule FerricStore.EmbeddedNode do
     :exit, _reason -> :ok
   end
 
+  @doc """
+  Finds the program `ferricstore2`, as starting a node does.
+
+  Returns `{:ok, path}` with the path you gave, else that of `FERRICSTORE_BINARY`, else
+  that on the `PATH`. Returns `{:error, {:binary_not_found, message}}` if there is none.
+  It does not check that the file is there or can run.
+
+  ## Examples
+
+      iex> FerricStore.EmbeddedNode.binary_path("/opt/ferricstore2/bin/ferricstore2")
+      {:ok, "/opt/ferricstore2/bin/ferricstore2"}
+  """
   @spec binary_path(binary() | nil) :: {:ok, binary()} | {:error, {:binary_not_found, binary()}}
   def binary_path(explicit \\ nil) do
     cond do

@@ -1,12 +1,61 @@
 defmodule FerricStore.Codec do
   @moduledoc """
-  Value codec behaviour used by Flow helpers.
+  Turns Elixir values into bytes and back, for payloads, results and named values of
+  Flows.
 
-  The native protocol always sends bytes to FerricStore. Codecs decide how Elixir
-  values become those bytes for Flow payloads, results, errors, and value refs.
+  The server stores bytes and does not look into them. A queue or a workflow takes the
+  codec with its `:codec` option and uses it for everything it writes and reads.
+
+  Three come with the SDK:
+
+    * `FerricStore.Codec.Raw` - binaries as they are. The one used unless you choose.
+    * `FerricStore.Codec.JSON` - for workers in several languages.
+    * `FerricStore.Codec.Term` - any Elixir term, for Elixir on both sides.
+
+  Whoever writes a Flow and whoever takes it must use the same codec.
+
+      orders = FerricStore.Queue.new(client, "order", codec: FerricStore.Codec.JSON)
+
+      FerricStore.Queue.enqueue(orders, "order-1001", payload: %{"total" => 49.9})
+
+  ## A codec of your own
+
+  Any module with these two functions is a codec, such as one that compresses:
+
+      defmodule MyApp.GzipCodec do
+        @behaviour FerricStore.Codec
+
+        @impl true
+        def encode(value), do: value |> :erlang.term_to_binary() |> :zlib.gzip()
+
+        @impl true
+        def decode(bytes), do: bytes |> :zlib.gunzip() |> :erlang.binary_to_term([:safe])
+      end
   """
 
+  @doc """
+  Turns a value into the bytes to store.
+
+  May raise for a value it cannot encode; the call that needed it then returns an error
+  and nothing is sent.
+
+  ## Examples
+
+      # Text and numbers become text, everything else is refused.
+      def encode(value) when is_binary(value) or is_integer(value), do: to_string(value)
+  """
   @callback encode(term()) :: binary()
+
+  @doc """
+  Turns stored bytes back into a value.
+
+  It gets what `encode/1` returned. May raise for bytes it cannot read, for example from
+  a producer with another codec; the call then returns an error.
+
+  ## Examples
+
+      def decode(bytes), do: Jason.decode!(bytes)
+  """
   @callback decode(binary()) :: term()
 end
 

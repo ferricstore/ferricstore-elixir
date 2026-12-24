@@ -1,15 +1,34 @@
 defmodule FerricStore.CommandRouting do
   @moduledoc """
-  Extracts shard routing keys and blocking/pipeline classifications for native
-  `COMMAND_EXEC` commands, matching FerricStore 0.12.16+ command coverage
-  (sorted-set algebra/lex/blocking pops, stream consumer groups, Redis survey
-  commands, and sharded Pub/Sub).
+  Says which keys a server command is about, and whether it blocks.
+
+  The client uses this to send a command to the node that holds its keys. It is useful
+  in a proxy or a tool that passes commands on and must choose a node itself. Nothing
+  here talks to a server.
+
+      iex> FerricStore.CommandRouting.route_keys("MSET", ["price:mug", "9.90", "price:cup", "4.50"])
+      ["price:mug", "price:cup"]
+
+  It knows the commands of FerricStore 0.12.16. For another command it finds no keys.
   """
 
   alias FerricStore.CommandRouting.Catalog
   alias FerricStore.Protocol.CommandName
   alias FerricStore.RoutingSlot
 
+  @doc """
+  Returns the keys among the arguments of a command.
+
+  The name may be in any case. Returns `[]` for a command without keys, and for one it
+  does not know.
+
+  ## Examples
+
+      iex> FerricStore.CommandRouting.route_keys("hget", ["customer:42", "name"])
+      ["customer:42"]
+      iex> FerricStore.CommandRouting.route_keys("PING", [])
+      []
+  """
   @spec route_keys(binary(), list()) :: [binary()]
   def route_keys(command, args) when is_binary(command) and is_list(args) do
     case CommandName.normalize(command) do
@@ -20,6 +39,19 @@ defmodule FerricStore.CommandRouting do
 
   def route_keys(_command, _args), do: []
 
+  @doc """
+  Returns one key that stands for all keys of a command, to choose the node by.
+
+  Returns `{:ok, key}` when all keys are in one slot, and `:none` when they are not or
+  when there are no keys.
+
+  ## Examples
+
+      iex> FerricStore.CommandRouting.single_route_key("DEL", ["{cart:42}:items", "{cart:42}:total"])
+      {:ok, "{cart:42}:items"}
+      iex> FerricStore.CommandRouting.single_route_key("DEL", ["price:mug", "price:cup"])
+      :none
+  """
   @spec single_route_key(binary(), list()) :: {:ok, binary()} | :none
   def single_route_key(command, args) do
     case route_keys(command, args) do
@@ -31,6 +63,19 @@ defmodule FerricStore.CommandRouting do
     end
   end
 
+  @doc """
+  Says whether a command changes the connection it is sent on.
+
+  `SUBSCRIBE`, `MULTI` and `AUTH` do. They cannot go through a connection that others
+  share, nor over HTTP.
+
+  ## Examples
+
+      iex> FerricStore.CommandRouting.session_only?("MULTI")
+      true
+      iex> FerricStore.CommandRouting.session_only?("GET")
+      false
+  """
   @spec session_only?(binary()) :: boolean()
   def session_only?(command) when is_binary(command) do
     case CommandName.normalize(command) do
@@ -41,6 +86,16 @@ defmodule FerricStore.CommandRouting do
 
   def session_only?(_command), do: false
 
+  @doc """
+  Says whether a command may not be part of a pipeline.
+
+  ## Examples
+
+      iex> FerricStore.CommandRouting.pipeline_forbidden?("SUBSCRIBE")
+      true
+      iex> FerricStore.CommandRouting.pipeline_forbidden?("GET")
+      false
+  """
   @spec pipeline_forbidden?(binary()) :: boolean()
   def pipeline_forbidden?(command) when is_binary(command) do
     case CommandName.normalize(command) do
@@ -51,6 +106,19 @@ defmodule FerricStore.CommandRouting do
 
   def pipeline_forbidden?(_command), do: false
 
+  @doc """
+  Says whether a command waits without an end until there is something to return.
+
+  Such a command needs a timeout of its own on this side. A timeout of `0` in the
+  arguments of `BLPOP` and its like means for ever.
+
+  ## Examples
+
+      iex> FerricStore.CommandRouting.blocks_forever?("BLPOP", ["jobs", 0])
+      true
+      iex> FerricStore.CommandRouting.blocks_forever?("BLPOP", ["jobs", 5])
+      false
+  """
   @spec blocks_forever?(binary(), list()) :: boolean()
   def blocks_forever?(command, args) when is_binary(command) and is_list(args) do
     case CommandName.normalize(command) do
