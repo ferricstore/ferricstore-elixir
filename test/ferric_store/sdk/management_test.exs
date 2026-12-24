@@ -207,7 +207,8 @@ defmodule FerricStore.SDK.ManagementTest do
       {:get_quota, :namespace, fn value -> Management.get_quota(client, value) end},
       {:quota_usage, :namespace, fn value -> Management.quota_usage(client, value) end},
       {:namespace_usage, :prefix, fn value -> Management.namespace_usage(client, value) end},
-      {:flow_history, :id, fn value -> Management.flow_history(client, value) end}
+      {:flow_history, :id,
+       fn value -> call_deprecated(Management, :flow_history, [client, value]) end}
     ]
 
     for {operation, field, call} <- calls, value <- [:invalid, ""] do
@@ -265,10 +266,17 @@ defmodule FerricStore.SDK.ManagementTest do
              Management.namespace_usage(client, "tenant:a")
 
     assert {:ok, %{"args" => ["FLOW_QUERY", "PARTITION", "tenant:a", "STATE", "running"]}} =
-             Management.flow_query(client, partition: "tenant:a", state: "running")
+             call_deprecated(Management, :flow_query, [
+               client,
+               [partition: "tenant:a", state: "running"]
+             ])
 
     assert {:ok, %{"args" => ["FLOW_HISTORY", "flow-1", "PARTITION", "tenant:a"]}} =
-             Management.flow_history(client, "flow-1", partition: "tenant:a")
+             call_deprecated(Management, :flow_history, [
+               client,
+               "flow-1",
+               [partition: "tenant:a"]
+             ])
   end
 
   test "management attribute pairs reject malformed and ambiguous inputs locally", %{
@@ -280,8 +288,10 @@ defmodule FerricStore.SDK.ManagementTest do
          Management.ensure_namespace(client, "tenant:a", :invalid)
        end},
       {:set_quota, :quota_spec, fn -> Management.set_quota(client, "tenant:a", :invalid) end},
-      {:flow_query, :attrs, fn -> Management.flow_query(client, :invalid) end},
-      {:flow_history, :attrs, fn -> Management.flow_history(client, "flow-1", :invalid) end}
+      {:flow_query, :attrs,
+       fn -> call_deprecated(Management, :flow_query, [client, :invalid]) end},
+      {:flow_history, :attrs,
+       fn -> call_deprecated(Management, :flow_history, [client, "flow-1", :invalid]) end}
     ]
 
     Enum.each(calls, fn {operation, field, call} ->
@@ -417,6 +427,46 @@ defmodule FerricStore.SDK.ManagementTest do
 
     assert {:ok, %{"args" => ["SET", "tenant:a", "KEYS", 1]}} =
              SDK.set_quota(client, "tenant:a", keys: 1)
+
+    assert {:ok, %{"command" => "FERRICSTORE.TELEMETRY", "args" => ["FLOW_QUERY"]}} =
+             call_deprecated(SDK, :flow_query, [client])
+
+    assert {:ok, %{"command" => "FERRICSTORE.TELEMETRY", "args" => ["FLOW_HISTORY", "flow-1"]}} =
+             call_deprecated(SDK, :flow_history, [client, "flow-1"])
+  end
+
+  test "legacy telemetry flow_query and flow_history are deprecated on SDK and Management" do
+    expected_query_deprecation =
+      "Sends legacy Elixir-only FERRICSTORE.TELEMETRY FLOW_QUERY " <>
+        "(unsupported on ferricstore2). Use FerricStore.Flow.query/3 (FLOW.QUERY) instead."
+
+    expected_history_deprecation =
+      "Sends legacy Elixir-only FERRICSTORE.TELEMETRY FLOW_HISTORY " <>
+        "(unsupported on ferricstore2). Use FerricStore.Flow.history/3 (FLOW.HISTORY) instead."
+
+    for module <- [SDK, Management] do
+      {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(module)
+
+      assert {{:function, :flow_query, 3}, _, _, %{"en" => query_doc}, query_metadata} =
+               Enum.find(docs, fn
+                 {{:function, :flow_query, 3}, _, _, _, _} -> true
+                 _other -> false
+               end)
+
+      assert query_metadata[:deprecated] == expected_query_deprecation
+      assert query_doc =~ "FERRICSTORE.TELEMETRY FLOW_QUERY"
+      assert query_doc =~ "FerricStore.Flow.query/3"
+
+      assert {{:function, :flow_history, 4}, _, _, %{"en" => history_doc}, history_metadata} =
+               Enum.find(docs, fn
+                 {{:function, :flow_history, 4}, _, _, _, _} -> true
+                 _other -> false
+               end)
+
+      assert history_metadata[:deprecated] == expected_history_deprecation
+      assert history_doc =~ "FERRICSTORE.TELEMETRY FLOW_HISTORY"
+      assert history_doc =~ "FerricStore.Flow.history/3"
+    end
   end
 
   test "management commands can route through a scoped key when requested", %{client: client} do
@@ -427,4 +477,6 @@ defmodule FerricStore.SDK.ManagementTest do
                      %{"command" => "FERRICSTORE.QUOTA", "args" => ["GET", "tenant:a"]},
                      [idempotent: true, key: "tenant:a:*"]}
   end
+
+  defp call_deprecated(module, function, args), do: apply(module, function, args)
 end

@@ -8,7 +8,7 @@ defmodule FerricStore.SDK.Management do
   """
 
   alias FerricStore.RequestContext
-  alias FerricStore.SDK.ManagementInput
+  alias FerricStore.SDK.{ManagementInput, ManagementLegacyTelemetry}
   alias FerricStore.SDK.Native.PreparedRequests
 
   @type client :: pid()
@@ -147,36 +147,31 @@ defmodule FerricStore.SDK.Management do
          do: command(client, "FERRICSTORE.TELEMETRY", ["NAMESPACE_USAGE", prefix], context)
   end
 
-  @doc "Queries safe Flow observability metadata without payload search."
-  @spec flow_query(client(), term(), keyword()) :: response()
-  def flow_query(client, attrs \\ %{}, opts \\ []) do
-    with {:ok, context} <- request_context(opts, :read),
-         {:ok, args} <-
-           ManagementInput.pair_args(
-             attrs,
-             :flow_query,
-             :attrs,
-             RequestContext.budget(context)
-           ) do
-      command(client, "FERRICSTORE.TELEMETRY", ["FLOW_QUERY" | args], context)
-    end
-  end
+  @doc """
+  Queries safe Flow observability metadata without payload search.
 
-  @doc "Reads safe Flow history metadata without payload search."
+  Deprecated: sends legacy Elixir-only `FERRICSTORE.TELEMETRY FLOW_QUERY`
+  (unsupported on `ferricstore2` / embedded nodes). Use
+  `FerricStore.Flow.query/3` (`FLOW.QUERY`) instead.
+  """
+  @deprecated "Sends legacy Elixir-only FERRICSTORE.TELEMETRY FLOW_QUERY " <>
+                "(unsupported on ferricstore2). Use FerricStore.Flow.query/3 (FLOW.QUERY) instead."
+  @spec flow_query(client(), term(), keyword()) :: response()
+  def flow_query(client, attrs \\ %{}, opts \\ []),
+    do: ManagementLegacyTelemetry.flow_query(client, attrs, opts)
+
+  @doc """
+  Reads safe Flow history metadata without payload search.
+
+  Deprecated: sends legacy Elixir-only `FERRICSTORE.TELEMETRY FLOW_HISTORY`
+  (unsupported on `ferricstore2` / embedded nodes). Use
+  `FerricStore.Flow.history/3` (`FLOW.HISTORY`) instead.
+  """
+  @deprecated "Sends legacy Elixir-only FERRICSTORE.TELEMETRY FLOW_HISTORY " <>
+                "(unsupported on ferricstore2). Use FerricStore.Flow.history/3 (FLOW.HISTORY) instead."
   @spec flow_history(client(), binary(), term(), keyword()) :: response()
-  def flow_history(client, id, attrs \\ %{}, opts \\ []) do
-    with {:ok, context} <- request_context(opts, :read),
-         {:ok, id} <- ManagementInput.nonempty_binary(id, :flow_history, :id),
-         {:ok, args} <-
-           ManagementInput.pair_args(
-             attrs,
-             :flow_history,
-             :attrs,
-             RequestContext.budget(context)
-           ) do
-      command(client, "FERRICSTORE.TELEMETRY", ["FLOW_HISTORY", id | args], context)
-    end
-  end
+  def flow_history(client, id, attrs \\ %{}, opts \\ []),
+    do: ManagementLegacyTelemetry.flow_history(client, id, attrs, opts)
 
   defp command(client, command, args, %RequestContext{} = context),
     do: PreparedRequests.command_exec(client, command, args, context)
