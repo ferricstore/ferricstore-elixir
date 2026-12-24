@@ -143,6 +143,7 @@ defmodule FerricStore.Flow.QueryResponse.Diagnostic do
   defp position(value), do: V.invalid(:position, value)
 
   defp payload(%FerricStore.Error{raw: raw}), do: payload(raw)
+  defp payload(%FerricStore.HTTP.Error{details: details}), do: payload(details)
   defp payload({_status, value}), do: payload(value)
   defp payload(value) when is_map(value), do: value
   defp payload(_reason), do: nil

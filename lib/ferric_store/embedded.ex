@@ -2,6 +2,30 @@ defmodule FerricStore.Embedded do
   @moduledoc """
   Starts an embedded `ferricstore2` node and returns a connected FerricStore
   client whose `FerricStore.close/2` also stops the embedded node cleanly.
+
+  ## Options
+
+  Node options (handled by `FerricStore.EmbeddedNode`):
+
+    * `:data_dir` (required) — durable data directory created if missing.
+    * `:binary_path` — explicit path to `ferricstore2`; falls back to
+      `FERRICSTORE_BINARY` and then `PATH`.
+    * `:client_clock` — boolean (default `false`); leave `false` in production
+      and enable only for deterministic tests supplying `now_ms`.
+    * `:max_in_flight_bytes` — integer `1..0xFFFF_FFFF` (default 64 MiB), passed
+      as `--max-node-inbound-bytes`.
+    * `:node_args` — extra CLI flags (list of strings) appended to `ferricstore2`.
+    * `:start_timeout` — milliseconds to wait for `READY` (default `30_000`).
+    * `:stop_timeout` — milliseconds to wait after `SIGTERM` (default `10_000`).
+
+  All other keyword options are forwarded to the connected native client.
+
+  ## Scope
+
+  Embedded `ferricstore2` nodes serve the Flow API (queues, workflows,
+  `FLOW.QUERY`, `FLOW.HISTORY`, named values, schedules, governance/policies,
+  and forks). They do not serve Redis-compatible KV/data structures, Streams,
+  Pub/Sub, transactions, or legacy `FERRICSTORE.TELEMETRY` commands.
   """
 
   alias FerricStore.EmbeddedNode
