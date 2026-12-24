@@ -66,6 +66,10 @@ The SDK examples assume:
 ferric://127.0.0.1:6388
 ```
 
+For local Flow development or tests without Docker, you can also run a managed
+`ferricstore2` binary directly from Elixir with `FerricStore.embedded/1`; see
+[Embedded Node](#embedded-node).
+
 ### 3. Connect
 
 ```elixir
@@ -133,8 +137,8 @@ Connection-affine tests remain in the native integration job.
 
 ### 4. Query durable runs
 
-Use parameterized FQL for bounded, partition-scoped reads. Cursors are opaque
-and must be reused with the same query and parameters.
+Use parameterized FQL1 (`FLOW.QUERY`) for bounded, partition-scoped reads.
+Cursors are opaque and must be reused with the same query and parameters.
 
 ```elixir
 query = """
@@ -150,7 +154,178 @@ params = %{"partition" => "partition-a", "type" => "invoice", "state" => "queued
   FerricStore.Flow.query(client, query, params)
 
 %FerricStore.Flow.QueryExplainResult{} = FerricStore.Flow.explain(client, query, params)
+%FerricStore.Flow.QueryExplainResult{} = FerricStore.Flow.explain_analyze(client, query, params)
 %FerricStore.Flow.QueryIndexStatus{} = FerricStore.Flow.query_indexes(client)
+```
+
+#### Point read (`RETURN RECORD`)
+
+Point reads require `run_id = @id` (`partition_key = @partition` is optional).
+Note that `run_id` in `WHERE`/`RETURN` maps to `"id"` in returned record maps,
+and `records` is a 0- or 1-element list:
+
+```elixir
+%FerricStore.Flow.QueryResult{records: records} =
+  FerricStore.Flow.query(
+    client,
+    "FROM runs WHERE run_id = @id AND partition_key = @partition RETURN RECORD",
+    %{"id" => "order-1", "partition" => "partition-a"}
+  )
+
+case records do
+  [%{"id" => id, "state" => state}] -> {id, state}
+  [] -> :not_found
+end
+```
+
+#### Exact count (`RETURN COUNT`)
+
+`RETURN COUNT` requires exactly one `partition_key = @partition` equality
+predicate and populates `count` (`records` and `page` are `nil`):
+
+```elixir
+%FerricStore.Flow.QueryResult{count: count} =
+  FerricStore.Flow.query(
+    client,
+    """
+    FROM runs
+    WHERE partition_key = @partition AND type = @type AND state = @state
+    RETURN COUNT
+    """,
+    %{"partition" => "partition-a", "type" => "invoice", "state" => "queued"}
+  )
+```
+
+#### Cursor pagination (`CURSOR @cursor`)
+
+`CURSOR @cursor` must be passed as a `@param` (not a string literal). Cursors
+are bound to the query digest, have a 5-minute TTL, and are invalidated on node
+restart:
+
+```elixir
+base_params = %{"partition" => "partition-a", "type" => "invoice", "state" => "queued"}
+
+%FerricStore.Flow.QueryResult{records: page1, page: %{has_more: has_more, cursor: cursor}} =
+  FerricStore.Flow.query(
+    client,
+    """
+    FROM runs
+    WHERE partition_key = @partition AND type = @type AND state = @state
+    ORDER BY updated_at_ms DESC
+    LIMIT 25
+    RETURN RECORDS
+    """,
+    base_params
+  )
+
+if has_more do
+  %FerricStore.Flow.QueryResult{records: page2} =
+    FerricStore.Flow.query(
+      client,
+      """
+      FROM runs
+      WHERE partition_key = @partition AND type = @type AND state = @state
+      ORDER BY updated_at_ms DESC
+      LIMIT 25
+      CURSOR @cursor
+      RETURN RECORDS
+      """,
+      Map.put(base_params, "cursor", cursor)
+    )
+end
+```
+
+#### Attribute, state metadata, and event queries
+
+Filter indexed metadata using `attribute.<name>` / `attribute['<name>']` (never
+`attr.*`) and `state_meta.<state>.<name>` / `state_meta['<state>']['<name>']`:
+
+```elixir
+%FerricStore.Flow.QueryResult{records: customer_runs} =
+  FerricStore.Flow.query(
+    client,
+    """
+    FROM runs
+    WHERE partition_key = @partition
+      AND type = @type
+      AND attribute['customer'] = @customer
+    ORDER BY updated_at_ms DESC
+    LIMIT 25
+    RETURN RECORDS
+    """,
+    %{"partition" => "partition-a", "type" => "invoice", "customer" => "acme"}
+  )
+```
+
+Query a run's event stream in FQL with `FROM events` (`run_id = @id` is
+required; `partition_key = @partition` is optional):
+
+```elixir
+%FerricStore.Flow.QueryResult{records: events} =
+  FerricStore.Flow.query(
+    client,
+    """
+    FROM events
+    WHERE run_id = @id AND partition_key = @partition
+    ORDER BY event_id ASC
+    LIMIT 50
+    RETURN RECORDS
+    """,
+    %{"id" => "order-1", "partition" => "partition-a"}
+  )
+```
+
+Built-in integer `ORDER BY` fields on `FROM runs` (1 to 2 distinct fields, each
+with explicit `ASC` or `DESC`): `updated_at_ms`, `created_at_ms`,
+`next_run_at_ms` (not `run_at_ms`), `lease_deadline_ms`, `version`, `priority`,
+`attempts`, `max_active_ms`. For timestamp windows, `FROM @start TO @end` is
+half-open `[start, end)` on the four timestamp fields (`updated_at_ms`,
+`created_at_ms`, `next_run_at_ms`, `lease_deadline_ms`), whereas
+`BETWEEN @start AND @end` is closed `[start, end]`.
+
+#### Common FQL1 Pitfalls (`unsupported_query_shape`)
+
+- **Missing required scope**: `FROM runs` collection queries (`RETURN RECORDS`)
+  and counts (`RETURN COUNT`) require **exactly one** `partition_key = @p`
+  equality predicate. Point reads (`RETURN RECORD`) and `FROM events` require
+  `run_id = @id` (with optional `partition_key = @p`).
+- **Wrong metadata prefix**: use `attribute.<name>` or `attribute['<name>']`,
+  not `attr.<name>`; use `state_meta.<state>.<name>` or
+  `state_meta['<state>']['<name>']`.
+- **Wrong timestamp field name**: use `next_run_at_ms`, not `run_at_ms`. Every
+  `ORDER BY` field must be one of the 8 built-in integer fields above with
+  explicit `ASC` or `DESC`.
+- **Parameterizing `LIMIT` or inlining `CURSOR`**: `LIMIT` must be an integer
+  literal in `1..=100` (not `@limit`), while `CURSOR @cursor` must be a
+  parameter (not a string literal).
+- **Interval inclusivity**: `FROM a TO b` is half-open `[a, b)` on the four
+  timestamp fields only; `BETWEEN a AND b` is closed `[a, b]`.
+- **`run_id` vs `"id"`**: reference `run_id` in `WHERE` and `RETURN (...)`, and
+  read `"id"` from each returned record map.
+- **Prefixing `EXPLAIN` in `query/4`**: call `FerricStore.Flow.explain/4` or
+  `FerricStore.Flow.explain_analyze/4` without a leading `EXPLAIN` keyword.
+
+#### Inspecting `%FerricStore.Flow.QueryError{}`
+
+Server query diagnostics decode to `%FerricStore.Flow.QueryError{}` across both
+native TCP and HTTP transports. `Exception.message/1` formats `message`,
+`[code]`, `(line, column, byte)` position, `detail`, and `Hint:`, while all
+structured fields remain available for programmatic handling:
+
+```elixir
+case FerricStore.Flow.query(client, query, params) do
+  %FerricStore.Flow.QueryResult{records: records} ->
+    {:ok, records}
+
+  {:error, %FerricStore.Flow.QueryError{} = err} ->
+    IO.warn("FQL error: #{Exception.message(err)}")
+    # Structured fields: err.code, err.position, err.detail, err.hint, err.context, err.retryable
+    {:error, err}
+
+  {:error, %FerricStore.Error{} = err} ->
+    # Client-side validation or transport error (original tuple in err.raw)
+    {:error, err}
+end
 ```
 
 Each `%FerricStore.Flow.QueryIndex{}` reports `covering_fields`, including
@@ -356,12 +531,30 @@ when replacing a value is intentional.
 ### 8. Inspect state and history
 
 ```elixir
-record = FerricStore.Flow.get(client, "order-1", payload: true)
-history = FerricStore.Flow.history(client, "order-1")
+record = FerricStore.Flow.get(client, "order-1", partition_key: "tenant-a", payload: true)
+
+# Returns [{event_id, record}, ...]
+history =
+  FerricStore.Flow.history(client, "order-1",
+    partition_key: "tenant-a",
+    count: 50,
+    rev: true,
+    values: true
+  )
 ```
 
+`FerricStore.Flow.history/3` (`FLOW.HISTORY`) accepts `partition_key:`,
+`count:`, `rev:`, `from_event:`, `to_event:`, `from_ms:`, `to_ms:`,
+`from_version:`, `to_version:`, `event:`, `worker:`, `values:`,
+`payload_max_bytes:`, `include_cold:`, `consistent_projection:`, and `codec:`.
+For paginated or projected FQL event reads, you can also query `FROM events`
+through `FerricStore.Flow.query/4`.
+
 History is for debugging and audit. Handlers should use claimed job data and
-requested values, not history replay.
+requested values, not history replay. Do not use the deprecated
+`FerricStore.SDK.Management.flow_query/3` or `flow_history/4` telemetry
+helpers—they send legacy Elixir-only `FERRICSTORE.TELEMETRY` subcommands that
+are unsupported on `ferricstore2` and embedded nodes.
 
 To rerun a step under new code without touching the run, fork it at a history
 event (server 0.12.25+). Forks go to an isolated lane that only claims naming
@@ -506,9 +699,63 @@ Trusted proxy deployments can pass `request_context: %{...}`. The context is
 sent out-of-band through the native command envelope, so untrusted callers cannot
 spoof it by only editing the invocation payload.
 
+## Embedded Node
+
+For local development, single-node apps, and tests, `FerricStore.embedded/1`
+starts a managed local `ferricstore2` child process bound to `127.0.0.1` on an
+ephemeral port with a durable `data_dir` and returns a connected client:
+
+```elixir
+{:ok, client} = FerricStore.embedded(data_dir: "./.ferricstore")
+
+queue = FerricStore.Queue.new(client, "email", worker: "email-worker")
+FerricStore.Queue.enqueue(queue, "email-1", payload: "welcome:user-1")
+
+# Inspect the ephemeral loopback URL if needed (e.g. for a second client)
+url = FerricStore.Embedded.url(client)
+
+# Closes the client and stops the embedded ferricstore2 node cleanly
+:ok = FerricStore.close(client)
+```
+
+### Binary resolution and crash-safe shutdown
+
+- **Binary lookup**: `:binary_path` option -> `FERRICSTORE_BINARY` environment
+  variable -> `ferricstore2` on `PATH`.
+- **Crash-safe stdin stop**: `FerricStore.EmbeddedNode` launches `ferricstore2`
+  over an Erlang port pipe with `FERRICSTORE_STOP_WITH_STDIN=true`. Calling
+  `FerricStore.close(client)`, exiting the owning process, or terminating the
+  BEAM (including `kill -9`) closes stdin and stops `ferricstore2` cleanly
+  without leaving `data_dir` locked.
+
+### Embedded options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `:data_dir` | *(required)* | Durable data directory for WAL/state (created if missing). |
+| `:binary_path` | `FERRICSTORE_BINARY` / `PATH` | Explicit path to the `ferricstore2` executable. |
+| `:client_clock` | `false` | Passes `--client-clock true\|false`. Keep `false` in production; enable only for deterministic tests using `now_ms`. |
+| `:max_in_flight_bytes` | `67_108_864` (64 MiB) | Passed as `--max-node-inbound-bytes` (`1..0xFFFF_FFFF`). |
+| `:node_args` | `[]` | Extra CLI flags appended to `ferricstore2` (for example `["--shards", "2"]`). |
+| `:start_timeout` | `30_000` | Milliseconds to wait for `READY port=<n>`. |
+| `:stop_timeout` | `10_000` | Milliseconds to wait after `SIGTERM` before `SIGKILL`. |
+
+Additional keyword options are forwarded to the connected native client. To
+manage the OS process separately from a client, use `FerricStore.EmbeddedNode`
+(`start_link/1`, `url/1`, `port/1`, `os_pid/1`, `stop/2`).
+
+### Scope: `ferricstore2` is Flow-only
+
+`ferricstore2` and embedded nodes serve the **Flow API** (queues, workflows,
+`FLOW.QUERY` / FQL1, `FLOW.HISTORY`, named values, schedules, governance /
+policies, and forks). They do **not** implement Redis-compatible KV/Hash/List/
+Set/SortedSet, Streams, Pub/Sub, transactions, or legacy Elixir-only
+`FERRICSTORE.TELEMETRY` commands.
+
 ## What you use
 
-- `FerricStore` for native protocol connection and KV/data-structure helpers.
+- `FerricStore` for native protocol connection, `embedded/1`, and KV/data-structure helpers.
+- `FerricStore.Embedded` and `FerricStore.EmbeddedNode` for managing a local `ferricstore2` Flow node.
 - `FerricStore.SDK` for topology-aware routing and native command wrappers.
 - `FerricStore.SDK.Flow`, `FerricStore.SDK.Admin`, and `FerricStore.SDK.Management`
   for typed-map Flow, admin, and control-plane command surfaces.

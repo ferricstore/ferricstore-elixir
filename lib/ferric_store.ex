@@ -24,6 +24,17 @@ defmodule FerricStore do
   end
 
   defdelegate start_link(opts \\ []), to: Client
+
+  @doc """
+  Starts a local embedded `ferricstore2` Flow node and returns a connected client.
+
+  Requires `:data_dir`. Resolves the `ferricstore2` binary from `:binary_path`,
+  `FERRICSTORE_BINARY`, or `PATH`, and stops the child cleanly on `close/1` or
+  VM exit via `FERRICSTORE_STOP_WITH_STDIN=true`. Embedded `ferricstore2` nodes
+  serve the Flow API only (no KV/Streams/PubSub/transactions or legacy
+  `FERRICSTORE.TELEMETRY`). See `FerricStore.Embedded` and
+  `FerricStore.EmbeddedNode`.
+  """
   defdelegate embedded(opts), to: FerricStore.Embedded, as: :start_link
   defdelegate connect!(opts \\ []), to: Client
   defdelegate close(client), to: Client

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Implemented `Exception.message/1` on `FerricStore.Flow.QueryError` to format
+  `message`, `[code]`, optional `(line, column, byte)` position, `detail`, and
+  `Hint:` while keeping all structured fields intact.
+- Fixed `FerricStore.Flow.QueryResponse.Diagnostic` to unwrap
+  `%FerricStore.HTTP.Error{details: ...}` before matching generic maps so
+  non-2xx HTTP gateway query diagnostics decode cleanly to
+  `%FerricStore.Flow.QueryError{}`.
+- Formatted client-side Flow query and query-option validation errors in
+  `FerricStore.Result` as human-readable `%FerricStore.Error{}` messages while
+  preserving `error.raw`.
+- Documented `FerricStore.embedded/1` and `FerricStore.EmbeddedNode` (including
+  the `ferricstore2` Flow-only scope), and expanded the FQL1 cookbook, pitfalls,
+  and `FerricStore.Flow.history/3` options in `README.md` and `docs/client.md`.
 - Deprecated `FerricStore.SDK.flow_query/3`, `FerricStore.SDK.flow_history/4`,
   `FerricStore.SDK.Management.flow_query/3`, and
   `FerricStore.SDK.Management.flow_history/4`, which send legacy Elixir-only

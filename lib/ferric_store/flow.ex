@@ -1,5 +1,5 @@
 defmodule FerricStore.Flow do
-  @moduledoc "High-level FerricFlow helpers using native commands and compact claim defaults."
+  @moduledoc "High-level FerricFlow helpers using native commands and compact claim defaults. FQL1 query rules, pitfalls, and `history/3` options are in the README and `docs/client.md`."
 
   alias FerricStore.Flow.{
     BatchCommands,
