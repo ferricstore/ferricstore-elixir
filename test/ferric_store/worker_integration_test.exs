@@ -122,15 +122,16 @@ defmodule FerricStore.WorkerIntegrationTest do
     assert "OK" == Workflow.start(workflow, "#{type}-order")
     die.()
 
-    cashier =
-      start_supervised!(
-        {WorkflowWorker,
-         workflow: workflow, poll_interval: 10, handlers: %{"charge" => handler.("charge")}}
-      )
+    start_supervised!(
+      {WorkflowWorker,
+       workflow: workflow, poll_interval: 10, handlers: %{"charge" => handler.("charge")}},
+      id: :cashier
+    )
 
     refute_receive {:handled, _state, _id}, 500
+    # Stopped before the client is used again: over HTTP/1.1 it takes one request at a time.
+    :ok = stop_supervised!(:cashier)
     assert %{"state" => "ship"} = FerricStore.Flow.get(client, "#{type}-order")
-    :ok = WorkflowWorker.stop(cashier)
     die.()
 
     start_supervised!(
