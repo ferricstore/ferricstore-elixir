@@ -385,7 +385,8 @@ defmodule FerricStore.SDK.KV do
       again; you may be the one then.
 
   `ttl_ms` is how long the value should be kept, in milliseconds. Those who wait do
-  so within their own `:timeout`, so give more than the work takes.
+  so as long as the server lets them, but no longer than `ttl_ms`. With a `:timeout`
+  they wait no longer than that, so give more than the work takes.
 
   ## Options
 

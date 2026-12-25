@@ -954,10 +954,9 @@ defmodule FerricStore.Flow do
       the work usually does. `FerricStore.SDK.Flow.extend_lease/3` adds time.
     * `:limit` - at most this many, 1 to 10,000, `1` unless given.
     * `:block_ms` - when there is nothing, wait up to this many milliseconds for
-      something. It returns as soon as there is. The wait for the answer grows with
-      it unless you give a `:timeout`. Do not give `0`: the server takes that as
-      "without end", and the call returns `:timeout`. Other calls of the same client can be held up
-      behind a claim that waits, so make it from a client of its own.
+      something. It returns as soon as there is. The call may take that much longer than
+      others, unless you give a `:timeout`. It holds up no other call of the client.
+      `0` is the same as leaving it out.
 
   ## What to return
 

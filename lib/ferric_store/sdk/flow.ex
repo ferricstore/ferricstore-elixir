@@ -122,7 +122,8 @@ defmodule FerricStore.SDK.Flow do
     `[id, partition_key, lease_token, fencing_token]`; with `_state`, `_attrs` or
     `_state_attrs` at the end, it has the state it was claimed from and the attributes too.
 
-    With `:block_ms` give a longer `:timeout`. Returns `{:ok, jobs}`.
+    With `:block_ms` the call may take that much longer than others, unless you give a
+    `:timeout`. Returns `{:ok, jobs}`.
 
     ## Examples
 
@@ -1612,9 +1613,13 @@ defmodule FerricStore.SDK.Flow do
          {:ok, resolved_opcode} <- Opcodes.fetch(opcode),
          {:ok, context} <- PreparedRequests.prepare(opts, [:key, :route_key]),
          {:ok, payload} <- normalize_payload(payload, context) do
-      dispatch(client, resolved_opcode, payload, opts, context)
+      dispatch(client, resolved_opcode, without_endless_wait(payload), opts, context)
     end
   end
+
+  # A server that is sent a 0 waits until there is a Flow, however long that is.
+  defp without_endless_wait(%{"block_ms" => 0} = payload), do: Map.delete(payload, "block_ms")
+  defp without_endless_wait(payload), do: payload
 
   defp dispatch(client, opcode, payload, opts, context) do
     case FlowRouting.resolve_payload(opcode, payload, opts, RequestContext.budget(context)) do

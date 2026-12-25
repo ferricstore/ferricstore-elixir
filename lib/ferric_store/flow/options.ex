@@ -39,6 +39,7 @@ defmodule FerricStore.Flow.Options do
     with :ok <- Admission.validate(operation, opts),
          :ok <- ValueValidator.validate(operation, opts),
          {:ok, context} <- PreparedRequests.prepare(opts, consumed_options(opts)),
+         context = RequestContext.wait_at_server(context, wait(opts)),
          :ok <- CollectionValidator.validate(operation, opts, RequestContext.budget(context)),
          {:ok, opts} <- MapPreparer.prepare(operation, opts, RequestContext.budget(context)),
          {:ok, opts} <- ValuePreparer.prepare(opts, RequestContext.budget(context)),
@@ -67,6 +68,9 @@ defmodule FerricStore.Flow.Options do
       {:ok, Keyword.merge(defaults, opts)}
     end
   end
+
+  # The answer is read within the same time as it is waited for.
+  defp wait(opts), do: {:extend, Keyword.get(opts, :block_ms) || 0}
 
   defp consumed_options(opts), do: Keyword.keys(opts) -- @transport_options
 end

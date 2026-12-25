@@ -12,7 +12,8 @@ defmodule FerricStore.SDK.Native.Connection do
     ConnectionInitializer,
     ConnectionShutdown,
     ConnectionTermination,
-    FlowControl
+    FlowControl,
+    WaitingLanes
   }
 
   alias FerricStore.Transport.{FrameLimits, FrameStream, ServerFrameAssembler}
@@ -48,6 +49,7 @@ defmodule FerricStore.SDK.Native.Connection do
     configured_max_in_flight_per_lane: 256,
     max_in_flight: 256,
     max_in_flight_per_lane: 256,
+    max_waiting_lanes: WaitingLanes.max(),
     max_pipeline_commands: @default_max_pipeline_commands,
     drain: %{active: false, timeout: 5_000, timer: nil, token: nil},
     heartbeat_interval: 30_000,

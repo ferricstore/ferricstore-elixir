@@ -4,6 +4,7 @@ defmodule FerricStore.SDK.Native.CoordinatorRetryRuntime do
   alias FerricStore.RequestContext
 
   alias FerricStore.SDK.Native.{
+    CoordinatorRequest,
     CoordinatorRequestRuntime,
     CoordinatorRetryReply,
     CoordinatorRetryResume,
@@ -80,7 +81,7 @@ defmodule FerricStore.SDK.Native.CoordinatorRetryRuntime do
           state,
           tag,
           route.endpoint,
-          route.lane_id,
+          CoordinatorRequest.lane(request.opts, route.lane_id),
           route.endpoint_key,
           callbacks
         )
@@ -96,7 +97,8 @@ defmodule FerricStore.SDK.Native.CoordinatorRetryRuntime do
     lane_id =
       RequestContext.option(request.opts, :lane_id, callbacks.default_lane.(request.opcode))
 
-    dispatch_to_endpoint(state, tag, endpoint, lane_id, connection_key, callbacks)
+    lane = CoordinatorRequest.lane(request.opts, lane_id)
+    dispatch_to_endpoint(state, tag, endpoint, lane, connection_key, callbacks)
   end
 
   defp dispatch_pending(state, tag, %{kind: kind} = request, callbacks)

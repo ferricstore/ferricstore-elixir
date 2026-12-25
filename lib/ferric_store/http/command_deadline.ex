@@ -1,8 +1,7 @@
 defmodule FerricStore.HTTP.CommandDeadline do
   @moduledoc false
 
-  alias FerricStore.{DeadlineBudget, RequestContext, Timeout}
-  alias FerricStore.HTTP.CommandDeadline.BlockingBudget
+  alias FerricStore.{BlockingBudget, DeadlineBudget, RequestContext, Timeout}
   alias FerricStore.HTTP.{Error, Options}
 
   @max_finite_timeout Timeout.max_finite()
@@ -18,11 +17,20 @@ defmodule FerricStore.HTTP.CommandDeadline do
   def timeout(%Options{} = config, message, fallback) do
     context = message_context(message)
 
-    if explicit_deadline?(context) do
-      message_timeout(context, fallback)
-    else
-      base = minimum(message_timeout(context, fallback), config.timeout)
-      apply_blocking_budget(base, BlockingBudget.for_message(message))
+    cond do
+      explicit_deadline?(context) ->
+        message_timeout(context, fallback)
+
+      # Its deadline has the wait in it already.
+      waits?(context) ->
+        minimum(
+          message_timeout(context, fallback),
+          apply_blocking_budget(config.timeout, context.wait)
+        )
+
+      true ->
+        base = minimum(message_timeout(context, fallback), config.timeout)
+        apply_blocking_budget(base, message_budget(message))
     end
   end
 
@@ -51,6 +59,23 @@ defmodule FerricStore.HTTP.CommandDeadline do
     do: context
 
   defp message_context(_message), do: nil
+
+  defp message_budget({:request, opcode, payload, _context}),
+    do: BlockingBudget.for_request(opcode, payload)
+
+  defp message_budget({:command, opcode, _key, payload, _context}),
+    do: BlockingBudget.for_request(opcode, payload)
+
+  defp message_budget({:async_request, _owner, _ref, opcode, payload, _context}),
+    do: BlockingBudget.for_request(opcode, payload)
+
+  defp message_budget({:async_command, _owner, _ref, opcode, _key, payload, _context}),
+    do: BlockingBudget.for_request(opcode, payload)
+
+  defp message_budget(_message), do: {:extend, 0}
+
+  defp waits?(%RequestContext{wait: wait}), do: wait != nil
+  defp waits?(_missing), do: false
 
   defp explicit_deadline?(%RequestContext{} = context) do
     options = RequestContext.options(context)

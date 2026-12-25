@@ -1,7 +1,7 @@
 defmodule FerricStore.SDK.Native.ClientRequestAdmission do
   @moduledoc false
 
-  alias FerricStore.{BoundedList, RequestContext, RequestLimits, RequestOptions}
+  alias FerricStore.{BlockingBudget, BoundedList, RequestContext, RequestLimits, RequestOptions}
   alias FerricStore.Protocol.{CommandName, PipelineRequest, PreparedMap}
   alias FerricStore.SDK.Native.{ClientOptions, RequestRetrySafety}
 
@@ -42,8 +42,11 @@ defmodule FerricStore.SDK.Native.ClientRequestAdmission do
              RequestContext.budget(context)
            ),
          :ok <- RequestContext.ensure_active(context) do
-      context = RequestContext.with_batch_item_count(context, item_count)
-      {:ok, RequestRetrySafety.classify(opcode, payload, context)}
+      {:ok,
+       context
+       |> RequestContext.with_batch_item_count(item_count)
+       |> RequestContext.wait_at_server(BlockingBudget.for_request(opcode, payload))
+       |> then(&RequestRetrySafety.classify(opcode, payload, &1))}
     end
   end
 

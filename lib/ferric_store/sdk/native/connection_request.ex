@@ -6,7 +6,8 @@ defmodule FerricStore.SDK.Native.ConnectionRequest do
   alias FerricStore.SDK.Native.{
     ConnectionDrain,
     ConnectionPending,
-    ConnectionTimers
+    ConnectionTimers,
+    WaitingLanes
   }
 
   @type target ::
@@ -15,7 +16,7 @@ defmodule FerricStore.SDK.Native.ConnectionRequest do
           | {:acknowledged_message, pid(), reference()}
           | :heartbeat
 
-  @spec submit(map(), target(), non_neg_integer(), term(), non_neg_integer(), timeout()) ::
+  @spec submit(map(), target(), non_neg_integer(), term(), WaitingLanes.lane(), timeout()) ::
           {:ok, map()} | {:error, term(), map()}
   def submit(state, target, opcode, payload, lane_id, timeout) do
     submit(
@@ -34,7 +35,7 @@ defmodule FerricStore.SDK.Native.ConnectionRequest do
           target(),
           non_neg_integer(),
           term(),
-          non_neg_integer(),
+          WaitingLanes.lane(),
           timeout(),
           integer() | :infinity
         ) :: {:ok, map()} | {:error, term(), map()}
@@ -49,7 +50,8 @@ defmodule FerricStore.SDK.Native.ConnectionRequest do
       ),
       do: {:error, :connection_draining, state}
 
-  def submit(state, target, opcode, payload, lane_id, timeout, deadline) do
+  def submit(state, target, opcode, payload, lane, timeout, deadline) do
+    lane_id = WaitingLanes.lane_id(state, lane)
     flow_controlled? = not CommandSpec.control_lane?(opcode)
 
     cond do
@@ -76,7 +78,8 @@ defmodule FerricStore.SDK.Native.ConnectionRequest do
               payload,
               lane_id,
               remaining,
-              deadline
+              deadline,
+              WaitingLanes.wait_ms(lane)
             )
         end
     end

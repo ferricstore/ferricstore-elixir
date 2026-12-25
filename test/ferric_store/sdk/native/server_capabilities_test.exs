@@ -15,6 +15,7 @@ defmodule FerricStore.SDK.Native.ServerCapabilitiesTest do
       configured_max_in_flight_per_lane: 10,
       max_in_flight: 10,
       max_in_flight_per_lane: 10,
+      max_waiting_lanes: 10,
       max_pipeline_commands: 10,
       endpoint: %{max_response_bytes: 900_000},
       encoder: %ConnectionEncoder{control: self(), data: self()},

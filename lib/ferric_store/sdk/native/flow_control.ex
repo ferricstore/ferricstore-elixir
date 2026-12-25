@@ -2,7 +2,13 @@ defmodule FerricStore.SDK.Native.FlowControl do
   @moduledoc false
 
   alias FerricStore.Protocol.CommandSpec
-  alias FerricStore.SDK.Native.{ConnectionEncoder, ConnectionOptions, ServerResponseCodecs}
+
+  alias FerricStore.SDK.Native.{
+    ConnectionEncoder,
+    ConnectionOptions,
+    ServerResponseCodecs,
+    WaitingLanes
+  }
 
   @default_max_pipeline_commands 1_024
   @client_max_pipeline_commands 100_000
@@ -38,6 +44,7 @@ defmodule FerricStore.SDK.Native.FlowControl do
     capabilities = map_option(startup, :capabilities, %{})
     flow_control = map_option(capabilities, :flow_control, %{})
     limits = map_option(capabilities, :limits, %{})
+    multiplexing = map_option(capabilities, :multiplexing, %{})
 
     pipeline_modes =
       capabilities |> map_option(:pipeline, %{}) |> map_option(:modes, %{})
@@ -71,6 +78,7 @@ defmodule FerricStore.SDK.Native.FlowControl do
             state.configured_max_in_flight_per_lane,
             map_option(flow_control, :max_inflight_per_lane)
           ),
+        max_waiting_lanes: WaitingLanes.max(map_option(multiplexing, :max_lanes_per_connection)),
         max_pipeline_commands: pipeline_limit(map_option(limits, :max_pipeline_commands)),
         max_response_bytes: max_response_bytes,
         encoder:

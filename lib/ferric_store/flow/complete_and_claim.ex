@@ -13,7 +13,7 @@ defmodule FerricStore.Flow.CompleteAndClaim do
   }
 
   alias FerricStore.Protocol.{FlowClaimPartitionsCodec, FlowPushCodec}
-  alias FerricStore.{RequestContext, Result}
+  alias FerricStore.{BlockingBudget, RequestContext, Result}
   alias FerricStore.SDK.Native.PreparedRequests
 
   @default_timeout 5_000
@@ -32,7 +32,7 @@ defmodule FerricStore.Flow.CompleteAndClaim do
          {:ok, complete_payload} <- build_complete_payload(jobs, opts),
          {:ok, claim_payload} <- build_claim_payload(type, opts),
          {:ok, payload} <- encode_payload(complete_payload, claim_payload),
-         {:ok, context} <- prepare_context(opts) do
+         {:ok, context} <- prepare_context(opts, claim_payload) do
       client
       |> PreparedRequests.request(
         FlowPushCodec.complete_and_claim_opcode(),
@@ -105,9 +105,14 @@ defmodule FerricStore.Flow.CompleteAndClaim do
     end
   end
 
-  defp prepare_context(opts) do
-    request_opts = Keyword.take(opts, [:timeout, :call_timeout, :lane_id, :endpoint])
-    {:ok, RequestContext.new(request_opts, @default_timeout)}
+  defp prepare_context(opts, claim_payload) do
+    context =
+      opts
+      |> Keyword.take([:timeout, :call_timeout, :lane_id, :endpoint])
+      |> RequestContext.new(@default_timeout)
+      |> RequestContext.wait_at_server(BlockingBudget.for_claim(claim_payload))
+
+    {:ok, context}
   end
 
   defp decode_result(

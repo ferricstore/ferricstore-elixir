@@ -1,6 +1,8 @@
 defmodule FerricStore.SDK.Native.ConnectionDiscardedResponse do
   @moduledoc false
 
+  alias FerricStore.Timeout
+
   alias FerricStore.SDK.Native.{
     Codec,
     ConnectionDiscardedControlResponse,
@@ -130,9 +132,10 @@ defmodule FerricStore.SDK.Native.ConnectionDiscardedResponse do
   defp discard_phase(:decoding), do: :discarding_decoding
   defp discard_phase(_phase), do: :discarding
 
-  defp grace_timeout(_state, %{timeout: timeout})
+  # The server may still be waiting for something to answer with.
+  defp grace_timeout(_state, %{timeout: timeout} = pending)
        when is_integer(timeout) and timeout > 0,
-       do: timeout
+       do: Timeout.add_margin(timeout, Map.get(pending, :server_wait, 0))
 
   defp grace_timeout(%{drain: %{timeout: timeout}}, _pending)
        when is_integer(timeout) and timeout > 0,
