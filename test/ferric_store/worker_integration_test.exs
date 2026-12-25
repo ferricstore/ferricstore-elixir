@@ -101,6 +101,52 @@ defmodule FerricStore.WorkerIntegrationTest do
     assert b_position < 3, "state b waited behind #{b_position} jobs of state a"
   end
 
+  # A worker dies with an order in "ship". The next claim is for "charge", and brings the
+  # order all the same.
+  test "a crashed Flow goes on in the state it was in", %{client: client, type: type} do
+    workflow = Workflow.new(client, type, initial_state: "ship")
+    test_pid = self()
+
+    handler = fn state ->
+      fn job ->
+        send(test_pid, {:handled, state, job["id"]})
+        :complete
+      end
+    end
+
+    die = fn ->
+      assert [_job] = Workflow.claim(workflow, "ship", lease_ms: 50)
+      Process.sleep(200)
+    end
+
+    assert "OK" == Workflow.start(workflow, "#{type}-order")
+    die.()
+
+    start_supervised!(
+      {WorkflowWorker,
+       workflow: workflow, poll_interval: 10, handlers: %{"charge" => handler.("charge")}},
+      id: :cashier
+    )
+
+    refute_receive {:handled, _state, _id}, 500
+    # Stopped before the client is used again: over HTTP/1.1 it takes one request at a time.
+    :ok = stop_supervised!(:cashier)
+    assert %{"state" => "ship"} = FerricStore.Flow.get(client, "#{type}-order")
+    die.()
+
+    start_supervised!(
+      {WorkflowWorker,
+       workflow: workflow,
+       poll_interval: 10,
+       handlers: Map.new(["charge", "ship"], &{&1, handler.(&1)})},
+      id: :all
+    )
+
+    assert_receive {:handled, state, _id}, 5_000
+    assert state == "ship"
+    refute_receive {:handled, _state, _id}, 300
+  end
+
   test "a workflow worker applies transition outcomes", %{client: client, type: type} do
     workflow = Workflow.new(client, type, initial_state: "a")
     assert "OK" == Workflow.start(workflow, "#{type}-moving")

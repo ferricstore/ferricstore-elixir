@@ -8,6 +8,9 @@ defmodule FerricStore.Test.FlowStore do
   #
   # `hold/2` keeps the next answer of a command back until `resume/1`;
   # `refuse/3` answers a command with an error from then on.
+  #
+  # A Flow that starts in `{:crashed, state}` was left there by a worker whose
+  # lease ran out: a claim for any state brings it.
 
   use GenServer
 
@@ -19,7 +22,7 @@ defmodule FerricStore.Test.FlowStore do
               &{Protocol.opcode(:"flow_#{&1}"), &1}
             )
 
-  @spec start(pid(), [{binary(), binary()}]) :: {pid(), pid()}
+  @spec start(pid(), [{binary(), binary() | {:crashed, binary()}}]) :: {pid(), pid()}
   def start(owner, flows) do
     {:ok, store} = GenServer.start_link(__MODULE__, {owner, flows})
     {:ok, client} = ClientRuntime.wrap({:ok, store})
@@ -37,8 +40,7 @@ defmodule FerricStore.Test.FlowStore do
 
   @impl true
   def init({owner, flows}) do
-    flows =
-      for {id, state} <- flows, into: %{}, do: {id, %{state: state, from: nil, fence: 0}}
+    flows = Map.new(flows, fn {id, state} -> {id, waiting(state)} end)
 
     {:ok, %{owner: owner, flows: flows, calls: [], hold: nil, held: nil, refused: %{}}}
   end
@@ -86,14 +88,16 @@ defmodule FerricStore.Test.FlowStore do
   defp answer(command, _payload, %{refused: refused} = state) when is_map_key(refused, command),
     do: {{:error, refused[command]}, state}
 
-  defp answer(:claim_due, %{"state" => from} = payload, state) do
-    due = for {id, %{state: ^from}} <- Enum.sort(state.flows), do: id
+  defp answer(:claim_due, %{"state" => asked} = payload, state) do
+    due = for {id, flow} <- Enum.sort(state.flows), claimable?(flow, asked), do: id
 
     Enum.map_reduce(Enum.take(due, payload["limit"]), state, fn id, state ->
-      fence = state.flows[id].fence + 1
+      flow = state.flows[id]
+      from = flow.from || asked
+      fence = flow.fence + 1
       state = put_in(state.flows[id], %{state: "running", from: from, fence: fence})
       send(state.owner, {:flow, :claimed, id})
-      {claim(id, fence), state}
+      {claim(id, from, fence), state}
     end)
     |> then(fn {jobs, state} -> {{:ok, jobs}, state} end)
   end
@@ -122,7 +126,7 @@ defmodule FerricStore.Test.FlowStore do
       %{state: "running", fence: ^fence, from: from} = flow ->
         send(state.owner, {:flow, command, id})
         next = next(command, from, payload)
-        {"OK", put_in(state.flows[id], %{flow | state: next, fence: fence + 1})}
+        {"OK", put_in(state.flows[id], %{flow | state: next, from: nil, fence: fence + 1})}
 
       nil ->
         {["error", "ERR flow not found"], state}
@@ -139,13 +143,20 @@ defmodule FerricStore.Test.FlowStore do
   defp next(:transition, _from, payload), do: payload["to_state"]
   defp next(_back, from, _payload), do: from
 
-  defp claim(id, fence) do
+  defp waiting({:crashed, from}), do: %{state: "running", from: from, fence: 1, expired: true}
+  defp waiting(state), do: %{state: state, from: nil, fence: 0}
+
+  defp claimable?(%{expired: true}, _asked), do: true
+  defp claimable?(flow, asked), do: flow.state == asked
+
+  defp claim(id, from, fence) do
     %{
       "id" => id,
       "partition_key" => "p",
       "lease_token" => "lease-#{fence}",
       "fencing_token" => fence,
       "state" => "running",
+      "run_state" => from,
       "payload" => "payload"
     }
   end
