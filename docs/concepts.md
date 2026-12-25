@@ -145,8 +145,9 @@ it to find out why an order took four hours. See [History](history.md).
 ## Retention
 
 A Flow that has ended stays readable for 7 days, and then goes away by itself with its
-history. `:retention_ttl_ms` changes that for one Flow. Flows that have not ended stay for
-ever, unless you give them a `:max_active_ms`.
+history. `:retention_ttl_ms` changes that for one Flow, and `:retention` in
+`FerricStore.Flow.policy_set/3` for all of a type. Flows that have not ended stay for ever, unless you
+give them a `:max_active_ms`.
 
 ## What the server does not do
 

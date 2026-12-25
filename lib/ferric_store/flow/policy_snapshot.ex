@@ -71,10 +71,10 @@ defmodule FerricStore.Flow.PolicySnapshot do
       `nil` when it was not set, which means 100.
     * `:indexed_attributes` - the attributes that the server counts by.
     * `:indexed_state_meta` - the fact of the states that it counts by, or `nil`.
-    * `:governance` - limits on how many run at once, or `nil`; see
-      `FerricStore.SDK.Flow.request/4`.
+    * `:governance` - with a `:state`: the limit on how many run at once, such as
+      `%{"limits" => %{"running" => %{"limit" => 2}}}`, or `nil`.
     * `:states` - the rules of single states: a map of state to a map such as
-      `%{"mode" => "fifo", "retry" => …}`.
+      `%{"mode" => "fifo", "retry" => …, "governance" => …}`.
     * `:version` - a version that the server gives the policy, mostly `nil`.
     * `:extensions` - fields of a newer server that this SDK does not know.
   """

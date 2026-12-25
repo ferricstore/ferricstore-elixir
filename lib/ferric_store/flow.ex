@@ -1336,23 +1336,26 @@ defmodule FerricStore.Flow do
       of, for `FerricStore.SDK.Flow.stats/3`, `FerricStore.SDK.Flow.attributes/3` and
       `FerricStore.SDK.Flow.attribute_values/3`. `search/2` and `query/4` do not need it.
     * `:indexed_state_meta` - one name of a fact of the states, for the same.
-    * `:states` - rules for single states: a map of state to a keyword list or map
-      with `:mode`, `:retry` and `:retention`. `mode: :fifo` works on one Flow at a
-      time in each partition, oldest first; such Flows need a partition and take no
-      priority. `:retention` has `:ttl_ms` (how long to keep a Flow after it ends)
-      and `:history_max_events`.
-    * `:retention` - the same for the whole type. Both servers refuse it here at
-      present (`unknown flow option retention`): give it for a state, or give each
-      Flow a `:retention_ttl_ms`.
+    * `:states` - rules for single states: a map of state to a keyword list or map with
+      * `:mode` - `:parallel` (the default), or `:fifo`: one Flow at a time in each
+        partition, oldest first. Such Flows need a partition and take no priority.
+      * `:max_running` - no more than so many Flows of this state are claimed at the same
+        time, on all machines together. `nil` takes the limit away. The workers of the
+        SDK then wait; `claim_due/3` returns an error with the code
+        `"GOVERNANCE_LIMIT_EXCEEDED"` when there is no room. See
+        [Limits](governance.md#limit-how-many-flows-run).
+      * `:retry` - as for the whole type.
+      * `:retention` - as for the whole type.
+      * `:governance` - the limits in the form of the server, instead of `:max_running`.
+    * `:retention` - how long Flows are kept: `:ttl_ms` after a Flow ends, and
+      `:history_max_events`. It cannot be in one call with `:max_running` or
+      `:governance` of a state: no server takes them together.
     * `:replace` - `true` puts everything that you do not name back to its default.
     * `:expected_generation` - change the policy only if its `generation` is still
       this, so that two deploys cannot overwrite each other. `0` means only if there
       is none yet. The SDK never repeats such a call by itself.
     * `:timeout`, `:call_timeout`, `:lane_id` - see
       [Options that every function takes](#module-options-that-every-function-takes).
-
-  To cap how many Flows of a type run at once, see `FerricStore.SDK.Flow.request/4`;
-  this function does not take `:governance`.
 
   Returns the new policy as a `FerricStore.Flow.PolicySnapshot`. When
   `:expected_generation` is old, it returns
@@ -1376,6 +1379,12 @@ defmodule FerricStore.Flow do
 
       # One message at a time in each conversation.
       FerricStore.Flow.policy_set(client, "message", states: %{"queued" => [mode: :fifo]})
+
+      # Never render more than two videos at once, on all machines together.
+      FerricStore.Flow.policy_set(client, "render", states: %{"queued" => [max_running: 2]})
+
+      # Keep what is done for a day only.
+      FerricStore.Flow.policy_set(client, "ping", retention: [ttl_ms: 86_400_000])
   """
   @spec policy_set(pid(), binary(), keyword()) ::
           FerricStore.Flow.PolicySnapshot.t()

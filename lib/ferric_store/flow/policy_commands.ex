@@ -5,43 +5,51 @@ defmodule FerricStore.Flow.PolicyCommands do
     ArgumentValidator,
     CommandRuntime,
     PolicyCommand,
+    PolicyRequest,
     PolicyResponse,
     RequestRuntime
   }
 
   alias FerricStore.{Protocol, RequestContext, Result}
 
-  def set(client, type, opts \\ []),
-    do: request(client, :policy_set, :flow_policy_set, type, opts, &PolicyCommand.set_payload/3)
+  def set(client, type, opts \\ []), do: request(client, :policy_set, type, opts)
+  def get(client, type, opts \\ []), do: request(client, :policy_get, type, opts)
 
-  def get(client, type, opts \\ []),
-    do: request(client, :policy_get, :flow_policy_get, type, opts, &PolicyCommand.get_payload/3)
-
-  defp request(client, operation, opcode, type, opts, payload_builder) do
+  defp request(client, operation, type, opts) do
     case ArgumentValidator.validate(operation, :type, type) do
-      :ok -> execute(client, operation, opcode, type, opts, payload_builder)
+      :ok -> execute(client, operation, type, opts)
       {:error, reason} -> Result.error(reason)
     end
   end
 
-  defp execute(client, operation, opcode, type, opts, payload_builder) do
+  defp execute(client, operation, type, opts) do
     CommandRuntime.with_options(operation, opts, fn opts, context ->
-      execute_payload(client, opcode, type, opts, context, payload_builder)
+      execute_payload(client, operation, type, opts, context)
     end)
   end
 
-  defp execute_payload(client, opcode, type, opts, context, payload_builder) do
-    case payload_builder.(type, policy_options(opts), RequestContext.budget(context)) do
-      {:ok, payload} ->
-        client
-        |> RequestRuntime.request_result(Protocol.opcode(opcode), payload, opts, context)
-        |> PolicyResponse.decode(type, payload)
-        |> Result.unwrap()
+  defp execute_payload(client, operation, type, opts, context) do
+    policy = policy_options(opts)
 
-      {:error, reason} ->
-        Result.error(reason)
+    with {:ok, payload} <- payload(operation, type, policy, RequestContext.budget(context)),
+         {:ok, opcode, wire} <- command(operation, payload) do
+      client
+      |> RequestRuntime.request_result(opcode, wire, opts, context)
+      |> PolicyResponse.decode(type, payload)
+      |> Result.unwrap()
+    else
+      {:error, reason} -> Result.error(reason)
     end
   end
+
+  defp payload(:policy_set, type, policy, budget),
+    do: PolicyCommand.set_payload(type, policy, budget)
+
+  defp payload(:policy_get, type, policy, budget),
+    do: PolicyCommand.get_payload(type, policy, budget)
+
+  defp command(:policy_set, payload), do: PolicyRequest.build(payload)
+  defp command(:policy_get, payload), do: {:ok, Protocol.opcode(:flow_policy_get), payload}
 
   defp policy_options(opts), do: Keyword.drop(opts, [:timeout, :call_timeout, :lane_id])
 end

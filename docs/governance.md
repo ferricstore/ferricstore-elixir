@@ -53,11 +53,7 @@ A limit in the policy of a type. Claims then hand out no more than that, whichev
 nothing in your handlers has to know about it.
 
 ```elixir
-{:ok, _policy} =
-  FerricStore.SDK.Flow.request(client, :flow_policy_set, %{
-    type: "render",
-    states: %{"queued" => %{governance: %{limits: %{running: %{limit: 2}}}}}
-  })
+FerricStore.Flow.policy_set(client, "render", states: %{"queued" => [max_running: 2]})
 
 renders = FerricStore.Queue.new(client, "render")
 "OK" = FerricStore.Queue.enqueue_many(renders, ["r-1", "r-2", "r-3"])
@@ -70,8 +66,8 @@ renders = FerricStore.Queue.new(client, "render")
 "GOVERNANCE_LIMIT_EXCEEDED" = refusal.raw["code"]
 ```
 
-It goes through `FerricStore.SDK.Flow.request/4`, since `policy_set/3` of this SDK does not take
-`:governance` at present. The workers of the SDK treat the refusal like an empty queue, and ask again.
+The workers of the SDK treat the refusal like an empty queue, and ask again. `max_running: nil` takes
+the limit away. A limit and a `:retention` of the whole type take two calls of `policy_set/3`.
 
 ## Limit something else
 
