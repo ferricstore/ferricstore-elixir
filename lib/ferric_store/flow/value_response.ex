@@ -50,8 +50,8 @@ defmodule FerricStore.Flow.ValueResponse do
   defp decode_pairs([_ref | refs], [value | values], codec, decoded) when is_binary(value),
     do: decode_pairs(refs, values, codec, [codec.decode(value) | decoded])
 
-  defp decode_pairs([_ref | _refs], [_value | _values], _codec, _decoded),
-    do: {:error, :expected_binary_or_nil}
+  defp decode_pairs([ref | _refs], [value | _values], _codec, _decoded),
+    do: {:error, no_value(value, ref)}
 
   defp decode_pairs(_improper_refs, _improper_values, _codec, _decoded),
     do: {:error, :expected_list}
@@ -82,11 +82,17 @@ defmodule FerricStore.Flow.ValueResponse do
        when is_binary(value),
        do: decode_raw_pairs(refs, values, [value | decoded], until_check - 1, budget)
 
-  defp decode_raw_pairs([_ref | _refs], [_value | _values], _decoded, _until_check, budget),
-    do: active_error(budget, :expected_binary_or_nil)
+  defp decode_raw_pairs([ref | _refs], [value | _values], _decoded, _until_check, budget),
+    do: active_error(budget, no_value(value, ref))
 
   defp decode_raw_pairs(_improper_refs, _improper_values, _decoded, _until_check, budget),
     do: active_error(budget, :expected_list)
+
+  # A server says how large a value is that it left out for its size.
+  defp no_value(%{"value_omitted" => true, "value_size" => size}, ref),
+    do: {:flow_value_too_large, %{ref: ref, size: size}}
+
+  defp no_value(_value, _ref), do: :expected_binary_or_nil
 
   defp active_error(budget, reason) do
     with :ok <- DeadlineBudget.ensure_active(budget), do: {:error, reason}
@@ -99,6 +105,8 @@ defmodule FerricStore.Flow.ValueResponse do
   catch
     _kind, _reason -> Result.error({:flow_codec_decode_failed, codec})
   end
+
+  defp invalid_response({:flow_value_too_large, _value} = reason), do: Result.error(reason)
 
   defp invalid_response(reason),
     do: Result.error({:invalid_flow_response, %{operation: :value_mget, reason: reason}})

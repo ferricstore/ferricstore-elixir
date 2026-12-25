@@ -55,15 +55,12 @@ Up to 64 KiB travel along with the Flow. More is kept on disk, and only its refe
 handbook = String.duplicate("Always wear a helmet. ", 20_000)
 "OK" = FerricStore.Flow.create(client, "doc-1", type: "document", payload: handbook)
 
-%{"payload_omitted" => true, "payload_ref" => ref, "payload_size" => size} =
+%{"payload_omitted" => true, "payload_ref" => ref, "payload_size" => _size} =
   FerricStore.Flow.get(client, "doc-1", payload: true)
 
-[text] = FerricStore.Flow.value_mget(client, [ref], max_bytes: size)
+[text] = FerricStore.Flow.value_mget(client, [ref])
 true = text == handbook
 ```
-
-Give `:max_bytes`. Unless you do it is 65,536, and one value that is larger makes the whole call an
-error.
 
 Content beyond a few megabytes belongs into object storage. Store its address in the payload.
 

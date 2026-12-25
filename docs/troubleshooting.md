@@ -154,9 +154,9 @@ themselves.
 
 If `"payload_omitted"` is `true`, it is larger than 64 KiB, or than your `:payload_max_bytes`; see [Large content](data.md#large-content).
 
-### `expected_binary_or_nil` from `value_mget`
+### `flow_value_too_large` from `value_mget`
 
-One of the values is larger than `:max_bytes`, which is 65,536 unless you set it. Pass the `"payload_size"` of the Flow.
+One of the values is larger than the `:max_bytes` that you gave. Without `:max_bytes` every value comes whole.
 
 ### The payload is not what was sent
 

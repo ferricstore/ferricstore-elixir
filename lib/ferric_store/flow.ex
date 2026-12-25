@@ -551,10 +551,6 @@ defmodule FerricStore.Flow do
   `{:error, %FerricStore.Flow.DurableMutationOutcomeUnknownError{}}`, as in
   `advance/3`.
 
-  On ferricstore2 keep the result under 64 KiB. A larger one is stored, but reading
-  it back for a replay raises. Store large output elsewhere, for example with
-  `value_put/3`, and return its reference.
-
   ## Examples
 
       [job] = FerricStore.Flow.claim_due(client, "order", worker: "w1", include_state: true)
@@ -1465,10 +1461,9 @@ defmodule FerricStore.Flow do
 
   ## Options
 
-    * `:max_bytes` - the largest value to read, `65_536` unless given. **One value
-      that is larger makes the whole call an error** with
-      `:expected_binary_or_nil` in it, so give enough; `get/3` tells the
-      `"payload_size"`.
+    * `:max_bytes` - the largest value to read. Every value comes whole unless given.
+      With it, one that is larger makes the whole call an error:
+      `{:flow_value_too_large, %{ref: ref, size: bytes}}`.
     * `:value_max_bytes`, `:payload_max_bytes` - older names of the same limit.
     * `:codec`, `:timeout`, `:call_timeout`, `:lane_id` - see
       [Options that every function takes](#module-options-that-every-function-takes).
@@ -1482,7 +1477,7 @@ defmodule FerricStore.Flow do
       flow = FerricStore.Flow.get(client, "report-1", payload: true)
 
       [_report] =
-        FerricStore.Flow.value_mget(client, [flow["result_ref"]], max_bytes: flow["result_size"])
+        FerricStore.Flow.value_mget(client, [flow["result_ref"]], timeout: 30_000)
   """
   def value_mget(client, refs, opts \\ []), do: ValueCommands.mget(client, refs, opts)
 

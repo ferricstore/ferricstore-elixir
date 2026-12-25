@@ -144,8 +144,6 @@ Flow from the state that was reached, so a `FerricStore.Workflow.Worker` needs a
     the key is what tells the provider that it is the same charge.
   * **The lease must be longer than the function takes.** It starts anew before the function
     and after it, but nothing extends it in between.
-  * On ferricstore2 keep the result under 64 KiB. Store larger output with
-    `FerricStore.Flow.value_put/3`, and return the reference.
 
 A handler of `FerricStore.Workflow.Worker` that calls `advance/3` or `step/3` holds tokens
 that the worker does not know. It must then finish the Flow itself, with the job that it got

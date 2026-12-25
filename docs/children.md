@@ -113,8 +113,7 @@ children =
 ## Read the results
 
 `FerricStore.Workflow.child_results/3` returns every child with its `:status`, `:result` and `:error`,
-sorted by id. When a failed child is allowed, look at the status first. Results above 64 KiB need a
-`:max_bytes`.
+sorted by id. When a failed child is allowed, look at the status first.
 
 ## More than one round
 
