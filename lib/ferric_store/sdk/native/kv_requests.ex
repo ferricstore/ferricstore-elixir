@@ -1,9 +1,8 @@
 defmodule FerricStore.SDK.Native.KVRequests do
   @moduledoc false
 
-  alias FerricStore.Protocol
+  alias FerricStore.{BlockingBudget, Protocol, RequestContext, RequestLimits, RouteKey}
   alias FerricStore.Protocol.Opcodes
-  alias FerricStore.{RequestContext, RequestLimits, RouteKey}
 
   alias FerricStore.SDK.Native.{
     CoordinatorCall,
@@ -93,7 +92,10 @@ defmodule FerricStore.SDK.Native.KVRequests do
   end
 
   defp submit_by_key(client, opcode, key, payload, context, item_count) do
-    context = RequestContext.with_batch_item_count(context, item_count)
+    context =
+      context
+      |> RequestContext.with_batch_item_count(item_count)
+      |> RequestContext.wait_at_server(BlockingBudget.for_request(opcode, payload))
 
     with :ok <- RequestContext.ensure_active(context) do
       CoordinatorCall.submit(

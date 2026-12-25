@@ -13,6 +13,13 @@ defmodule FerricStore.Flow.ValueCommands do
 
   alias FerricStore.{Protocol, RequestContext, Result}
 
+  # More than any value can have.
+  @whole 1024 * 1024 * 1024
+
+  @doc "A `max_bytes` that leaves nothing out."
+  @spec whole() :: pos_integer()
+  def whole, do: @whole
+
   @spec put(pid(), term(), keyword()) :: term()
   def put(client, value, opts) do
     CommandRuntime.with_options(:value_put, opts, fn opts, context ->
@@ -42,10 +49,8 @@ defmodule FerricStore.Flow.ValueCommands do
 
   defp request_put(client, encoded, opts, context) do
     payload =
-      %{
-        "value" => encoded,
-        "now_ms" => Keyword.get(opts, :now_ms, System.system_time(:millisecond))
-      }
+      %{"value" => encoded}
+      |> put_if_present("now_ms", Keyword.get(opts, :now_ms))
       |> put_if_present("partition_key", Keyword.get(opts, :partition_key))
       |> put_if_present("owner_flow_id", Keyword.get(opts, :owner_flow_id))
       |> put_if_present("name", Keyword.get(opts, :name))
@@ -62,11 +67,16 @@ defmodule FerricStore.Flow.ValueCommands do
       |> put_if_present("max_bytes", Keyword.get(opts, :max_bytes))
       |> put_if_present("value_max_bytes", Keyword.get(opts, :value_max_bytes))
       |> put_if_present("payload_max_bytes", Keyword.get(opts, :payload_max_bytes))
+      |> unlimited()
 
     client
     |> RequestRuntime.request_value_mget(payload, opts, context)
     |> Response.decode_values(opts, refs, context)
   end
+
+  # A server that is told no limit may leave out what is over 64 KiB.
+  defp unlimited(payload) when map_size(payload) == 1, do: Map.put(payload, "max_bytes", @whole)
+  defp unlimited(payload), do: payload
 
   defp put_if_present(map, _key, nil), do: map
   defp put_if_present(map, key, value), do: Map.put(map, key, value)

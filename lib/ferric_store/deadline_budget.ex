@@ -1,6 +1,8 @@
 defmodule FerricStore.DeadlineBudget do
   @moduledoc false
 
+  alias FerricStore.Timeout
+
   @enforce_keys [:expires_at]
   defstruct [:expires_at]
 
@@ -38,6 +40,12 @@ defmodule FerricStore.DeadlineBudget do
   def cap(%__MODULE__{} = budget, configured) do
     minimum(normalize(configured), remaining(budget))
   end
+
+  @spec extend(t(), non_neg_integer()) :: t()
+  def extend(%__MODULE__{expires_at: :infinity} = budget, _ms), do: budget
+
+  def extend(%__MODULE__{} = budget, ms) when is_integer(ms) and ms >= 0,
+    do: budget |> remaining() |> Timeout.add_margin(ms) |> new()
 
   @spec slice(t(), pos_integer()) :: t()
   def slice(%__MODULE__{expires_at: :infinity} = budget, candidate_count)

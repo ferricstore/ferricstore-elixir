@@ -9,6 +9,7 @@ defmodule FerricStore.Queue.WorkerBatch do
   # asks before it settles its job, so at a drain's deadline a job is either
   # settled by its handler or released, never both.
 
+  alias FerricStore.Flow.LeaseKeeper
   alias FerricStore.Queue.WorkerDrain
 
   # What a handler that traps exits has to clean up in, as under a supervisor.
@@ -20,6 +21,8 @@ defmodule FerricStore.Queue.WorkerBatch do
   - `exit` gives the result of a job whose process died.
   - `take_back` ends the worker's subscription, if it has one, and returns the
     jobs it was sent but did not start.
+  - `lease_ms` is the lease to keep up while the batch runs, if any.
+  - `shutdown` is what a supervisor that ends the worker starts: a drain.
   """
   @type plan :: %{
           required(:client) => pid(),
@@ -28,7 +31,9 @@ defmodule FerricStore.Queue.WorkerBatch do
           required(:settle) => (map(), term() -> term()) | nil,
           required(:exit) => (map(), term() -> term()),
           required(:take_back) => (-> [map()]),
-          optional(:supervisor) => pid() | nil
+          optional(:supervisor) => pid() | nil,
+          optional(:lease_ms) => pos_integer() | nil,
+          optional(:shutdown) => WorkerDrain.shutdown() | nil
         }
 
   @spec concurrency(keyword()) :: {:ok, pos_integer()} | {:error, term()}
@@ -39,7 +44,10 @@ defmodule FerricStore.Queue.WorkerBatch do
     end
   end
 
-  @doc "Runs `jobs` and returns the results in their order, and the drain that came, if any."
+  @doc """
+  Runs `jobs` and returns the results in their order, and the drain that came, if
+  any. A job whose lease was lost before it started has no result.
+  """
   @spec run([map()], plan()) :: {[term()], WorkerDrain.t() | nil}
   def run(jobs, %{supervisor: supervisor} = plan) when is_pid(supervisor),
     do: do_run(jobs, plan, supervisor)
@@ -55,9 +63,13 @@ defmodule FerricStore.Queue.WorkerBatch do
   end
 
   defp do_run(jobs, plan, supervisor) do
+    plan = Map.merge(%{lease_ms: nil, shutdown: nil}, plan)
+    leases = LeaseKeeper.hold(jobs, plan.client, plan.lease_ms)
+
     state =
       loop(%{
         plan: plan,
+        leases: leases,
         supervisor: supervisor,
         waiting: Enum.with_index(jobs),
         running: %{},
@@ -67,6 +79,7 @@ defmodule FerricStore.Queue.WorkerBatch do
         expired: false
       })
 
+    LeaseKeeper.release(leases)
     {state.results |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1)), state.drain}
   end
 
@@ -82,7 +95,7 @@ defmodule FerricStore.Queue.WorkerBatch do
   end
 
   defp accept_drain(%{drain: nil} = state) do
-    case WorkerDrain.pending() do
+    case WorkerDrain.pending(state.plan.shutdown) do
       nil -> state
       drain -> begin_drain(state, drain)
     end
@@ -93,21 +106,38 @@ defmodule FerricStore.Queue.WorkerBatch do
   # The subscription ends first: its credits would bring released jobs back.
   defp begin_drain(%{plan: plan} = state, drain) do
     taken = plan.take_back.()
-    waiting = Enum.map(state.waiting, &elem(&1, 0))
+
+    waiting =
+      for {job, index} <- state.waiting do
+        LeaseKeeper.settled(state.leases, index)
+        job
+      end
+
     %{state | waiting: [], drain: WorkerDrain.hand_back(drain, plan.client, waiting ++ taken)}
   end
 
   defp start_waiting(%{waiting: [{job, index} | waiting], running: running, plan: plan} = state)
        when map_size(running) < plan.concurrency do
-    worker = self()
-    task = Task.Supervisor.async_nolink(state.supervisor, fn -> work(plan, worker, job) end)
-    started = %{pid: task.pid, job: job, index: index, settling: false}
-    running = Map.put(running, task.ref, started)
-    pids = Map.put(state.pids, task.pid, task.ref)
-    start_waiting(%{state | waiting: waiting, running: running, pids: pids})
+    if LeaseKeeper.lost?(state.leases, index),
+      do: start_waiting(%{state | waiting: waiting}),
+      else: %{state | waiting: waiting} |> start(job, index) |> start_waiting()
   end
 
   defp start_waiting(state), do: state
+
+  defp start(%{plan: plan, leases: leases} = state, job, index) do
+    worker = self()
+
+    task =
+      Task.Supervisor.async_nolink(state.supervisor, fn ->
+        LeaseKeeper.carry(leases, index, job)
+        work(plan, worker, job)
+      end)
+
+    started = %{pid: task.pid, job: job, index: index, settling: false}
+    running = Map.put(state.running, task.ref, started)
+    %{state | running: running, pids: Map.put(state.pids, task.pid, task.ref)}
+  end
 
   defp work(%{settle: nil} = plan, _worker, job), do: plan.handle.(job)
 
@@ -121,8 +151,13 @@ defmodule FerricStore.Queue.WorkerBatch do
     end
   end
 
-  defp await(%{running: running} = state) do
+  defp await(%{running: running, plan: plan} = state) do
+    parent = WorkerDrain.parent(plan.shutdown)
+
     receive do
+      {:EXIT, ^parent, _reason} = ended when is_nil(state.drain) ->
+        begin_drain(state, WorkerDrain.shutdown(plan.shutdown, ended))
+
       {:ferricstore_worker_drain, request} when is_nil(state.drain) ->
         begin_drain(state, WorkerDrain.accept(request))
 
@@ -158,7 +193,10 @@ defmodule FerricStore.Queue.WorkerBatch do
   defp finish(state, ref, result) do
     {%{pid: pid, job: job, index: index}, running} = Map.pop!(state.running, ref)
     pids = Map.delete(state.pids, pid)
-    %{state | running: running, pids: pids, results: [{index, result.(job)} | state.results]}
+    result = result.(job)
+    # Without a `settle` the worker settles the jobs together, after the batch.
+    if state.plan.settle, do: LeaseKeeper.settled(state.leases, index)
+    %{state | running: running, pids: pids, results: [{index, result} | state.results]}
   end
 
   # The deadline: handlers that still run are stopped, then their jobs are
@@ -166,6 +204,7 @@ defmodule FerricStore.Queue.WorkerBatch do
   defp expire(state) do
     {settling, stuck} = Map.split_with(state.running, fn {_ref, job} -> job.settling end)
     stop_handlers(stuck)
+    Enum.each(stuck, fn {_ref, job} -> LeaseKeeper.settled(state.leases, job.index) end)
     jobs = stuck |> Map.values() |> Enum.sort_by(& &1.index) |> Enum.map(& &1.job)
     pids = Map.drop(state.pids, Enum.map(stuck, &elem(&1, 1).pid))
     drain = %{WorkerDrain.hand_back(state.drain, state.plan.client, jobs) | timed_out: jobs != []}

@@ -33,7 +33,8 @@ defmodule FerricStore.SDK.Native.CoordinatorSubmissionRuntime do
       lane_id =
         RequestContext.option(context, :lane_id, CoordinatorRequest.default_lane_id(opcode))
 
-      callbacks.queue.(state, endpoint, lane_id, request, connection_key)
+      lane = CoordinatorRequest.lane(context, lane_id)
+      callbacks.queue.(state, endpoint, lane, request, connection_key)
     end
   end
 
@@ -50,7 +51,8 @@ defmodule FerricStore.SDK.Native.CoordinatorSubmissionRuntime do
   defp route(state, request, callbacks) do
     case Topology.route_key(TopologyRuntime.current(state), request.key) do
       {:ok, route} ->
-        callbacks.queue.(state, route.endpoint, route.lane_id, request, route.endpoint_key)
+        lane = CoordinatorRequest.lane(request.opts, route.lane_id)
+        callbacks.queue.(state, route.endpoint, lane, request, route.endpoint_key)
 
       {:error, reason} ->
         callbacks.retry.(state, request, reason)

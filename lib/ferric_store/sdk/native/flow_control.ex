@@ -2,7 +2,13 @@ defmodule FerricStore.SDK.Native.FlowControl do
   @moduledoc false
 
   alias FerricStore.Protocol.CommandSpec
-  alias FerricStore.SDK.Native.{ConnectionEncoder, ConnectionOptions, ServerResponseCodecs}
+
+  alias FerricStore.SDK.Native.{
+    ConnectionEncoder,
+    ConnectionOptions,
+    ServerResponseCodecs,
+    WaitingLanes
+  }
 
   @default_max_pipeline_commands 1_024
   @client_max_pipeline_commands 100_000
@@ -38,6 +44,7 @@ defmodule FerricStore.SDK.Native.FlowControl do
     capabilities = map_option(startup, :capabilities, %{})
     flow_control = map_option(capabilities, :flow_control, %{})
     limits = map_option(capabilities, :limits, %{})
+    multiplexing = map_option(capabilities, :multiplexing, %{})
 
     pipeline_modes =
       capabilities |> map_option(:pipeline, %{}) |> map_option(:modes, %{})
@@ -63,14 +70,15 @@ defmodule FerricStore.SDK.Native.FlowControl do
           ),
         max_in_flight:
           cap_limit(
-            state.configured_max_in_flight,
+            state.configured_in_flight.connection,
             map_option(flow_control, :max_inflight_per_connection)
           ),
         max_in_flight_per_lane:
           cap_limit(
-            state.configured_max_in_flight_per_lane,
+            state.configured_in_flight.lane,
             map_option(flow_control, :max_inflight_per_lane)
           ),
+        max_waiting_lanes: WaitingLanes.max(map_option(multiplexing, :max_lanes_per_connection)),
         max_pipeline_commands: pipeline_limit(map_option(limits, :max_pipeline_commands)),
         max_response_bytes: max_response_bytes,
         encoder:
@@ -123,14 +131,14 @@ defmodule FerricStore.SDK.Native.FlowControl do
           window_limit(
             limits,
             :max_in_flight,
-            state.configured_max_in_flight,
+            state.configured_in_flight.connection,
             state.max_in_flight
           ),
         max_in_flight_per_lane:
           window_limit(
             limits,
             :max_in_flight_per_lane,
-            state.configured_max_in_flight_per_lane,
+            state.configured_in_flight.lane,
             state.max_in_flight_per_lane
           )
     }

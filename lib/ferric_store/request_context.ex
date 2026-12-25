@@ -1,17 +1,18 @@
 defmodule FerricStore.RequestContext do
   @moduledoc false
 
-  alias FerricStore.{DeadlineBudget, RequestOptions}
+  alias FerricStore.{BlockingBudget, DeadlineBudget, RequestOptions}
 
   @internal_options [:__batch_item_count__, :__client_deadline__]
 
   @enforce_keys [:options, :deadline]
-  defstruct [:batch_item_count, :deadline, options: [], automatic_retry: true]
+  defstruct [:batch_item_count, :deadline, :wait, options: [], automatic_retry: true]
 
   @type t :: %__MODULE__{
           options: keyword(),
           deadline: DeadlineBudget.t(),
           batch_item_count: non_neg_integer() | nil,
+          wait: {:extend, pos_integer()} | :disable_default | nil,
           automatic_retry: boolean()
         }
 
@@ -52,6 +53,20 @@ defmodule FerricStore.RequestContext do
   def disable_automatic_retry(%__MODULE__{} = context),
     do: %{context | automatic_retry: false}
 
+  @doc """
+  Marks a request that may wait at the server, and gives it that much more time.
+  A timeout that the caller named stays as it is.
+  """
+  @spec wait_at_server(t(), BlockingBudget.t()) :: t()
+  def wait_at_server(%__MODULE__{} = context, {:extend, 0}), do: context
+  def wait_at_server(%__MODULE__{wait: known} = context, _wait) when known != nil, do: context
+
+  def wait_at_server(%__MODULE__{options: options} = context, wait) do
+    if explicit_timeout?(options),
+      do: %{context | wait: wait},
+      else: %{context | wait: wait, deadline: extend(context.deadline, wait)}
+  end
+
   @spec remaining(t()) :: timeout()
   def remaining(%__MODULE__{deadline: deadline}), do: DeadlineBudget.remaining(deadline)
 
@@ -63,12 +78,25 @@ defmodule FerricStore.RequestContext do
 
   @spec connection_timeout(t(), timeout()) :: timeout()
   def connection_timeout(%__MODULE__{} = context, default_timeout) do
-    configured = option(context, :timeout, default_timeout)
+    configured = option(context, :timeout, own_timeout(context, default_timeout))
     DeadlineBudget.cap(context.deadline, configured)
   end
 
   @spec call_timeout(t(), timeout()) :: timeout()
-  def call_timeout(%__MODULE__{options: options, deadline: deadline}, default_timeout) do
-    RequestOptions.call_timeout(options, default_timeout, DeadlineBudget.remaining(deadline))
+  def call_timeout(%__MODULE__{options: options, deadline: deadline} = context, default_timeout) do
+    RequestOptions.call_timeout(
+      options,
+      own_timeout(context, default_timeout),
+      DeadlineBudget.remaining(deadline)
+    )
   end
+
+  defp own_timeout(%__MODULE__{wait: nil}, default_timeout), do: default_timeout
+  defp own_timeout(%__MODULE__{} = context, _default_timeout), do: remaining(context)
+
+  defp explicit_timeout?(options),
+    do: Keyword.has_key?(options, :timeout) or Keyword.has_key?(options, :call_timeout)
+
+  defp extend(_deadline, :disable_default), do: DeadlineBudget.new(:infinity)
+  defp extend(deadline, {:extend, ms}), do: DeadlineBudget.extend(deadline, ms)
 end

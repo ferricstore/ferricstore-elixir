@@ -2,7 +2,13 @@ defmodule FerricStore.Flow.PolicyStateValidator do
   @moduledoc false
 
   alias FerricStore.DeadlineBudget
-  alias FerricStore.Flow.{PolicyRetryValidator, PolicyStateTraversal, PolicyValidation}
+
+  alias FerricStore.Flow.{
+    PolicyRetryValidator,
+    PolicyRunningLimit,
+    PolicyStateTraversal,
+    PolicyValidation
+  }
 
   @state_modes [:parallel, :fifo, "parallel", "fifo", "PARALLEL", "FIFO"]
 
@@ -44,11 +50,13 @@ defmodule FerricStore.Flow.PolicyStateValidator do
              @state_modes,
              "states.#{state}.mode"
            ),
-         :ok <- PolicyRetryValidator.validate(Map.get(policy, "retry"), "states.#{state}.retry") do
-      PolicyRetryValidator.validate_retention(
-        Map.get(policy, "retention"),
-        "states.#{state}.retention"
-      )
+         :ok <- PolicyRetryValidator.validate(Map.get(policy, "retry"), "states.#{state}.retry"),
+         :ok <-
+           PolicyRetryValidator.validate_retention(
+             Map.get(policy, "retention"),
+             "states.#{state}.retention"
+           ) do
+      PolicyRunningLimit.validate(policy, "states.#{state}")
     end
   end
 

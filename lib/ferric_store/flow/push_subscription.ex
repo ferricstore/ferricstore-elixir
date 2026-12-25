@@ -31,12 +31,10 @@ defmodule FerricStore.Flow.PushSubscription do
 
   ## Closing
 
-  > #### Close it, do not let it die {: .warning}
-  >
-  > A subscription has a connection of its own. If the process that opened it crashes, or a
-  > supervisor ends it, that connection stays open: the server goes on sending jobs until
-  > the credits are used up, and each of them waits for its lease to end. Call `close/2`, or
-  > `drain/2` to get the jobs that you have not received yet.
+  A subscription has a connection of its own, and ends with the process that opened it. Jobs
+  that were sent and that nobody received then wait for their lease to end. So call `drain/2`
+  first, which returns them, and hand them back with `FerricStore.Flow.release_many/3`; or
+  `close/2` when you have them all.
 
   Works over the native protocol only, `ferric://` and `ferrics://`, with a server that can
   push; otherwise opening it returns `{:error, :flow_push_unsupported}`.

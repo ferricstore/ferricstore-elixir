@@ -122,8 +122,8 @@ longest goes first. `:run_at_ms` says when a Flow is due at the earliest; that i
 send a reminder tomorrow.
 
 Times are in milliseconds since 1970. Whether a Flow is due, and whether a lease has ended,
-is decided by the clock of the server. The time from which a new Flow is due comes from the machine
-that makes it, so keep the clocks of your machines in step.
+is decided by the clock of the server, and so is the time from which a new Flow is due. Only the batch
+calls, such as `create_many/3`, send the time of your machine.
 
 ## Payload, result, values and attributes
 
@@ -145,8 +145,9 @@ it to find out why an order took four hours. See [History](history.md).
 ## Retention
 
 A Flow that has ended stays readable for 7 days, and then goes away by itself with its
-history. `:retention_ttl_ms` changes that for one Flow. Flows that have not ended stay for
-ever, unless you give them a `:max_active_ms`.
+history. `:retention_ttl_ms` changes that for one Flow, and `:retention` in
+`FerricStore.Flow.policy_set/3` for all of a type. Flows that have not ended stay for ever, unless you
+give them a `:max_active_ms`.
 
 ## What the server does not do
 

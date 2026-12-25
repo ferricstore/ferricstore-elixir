@@ -92,5 +92,15 @@ defmodule FerricStore.Result do
   defp format_reason({:invalid_flow_query_option, :state_meta_requires_type}),
     do: "invalid flow query options: :state_meta predicates require a concrete :type"
 
+  defp format_reason({:flow_value_too_large, %{ref: ref, size: size}}) do
+    "the value #{FailureFormatter.inspect_term(ref)} has #{size} bytes, " <>
+      "more than :max_bytes allows"
+  end
+
+  defp format_reason(:policy_limit_and_type_retention) do
+    "a policy with :max_running or :governance of a state and :retention of the type takes " <>
+      "two calls: no server takes them together"
+  end
+
   defp format_reason(reason), do: FailureFormatter.inspect_term(reason)
 end

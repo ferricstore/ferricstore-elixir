@@ -119,8 +119,8 @@ defmodule FerricStore.Flow.Children do
     * `:partition_key` - the partition of the parent.
     * `:group_id` - which group, `"default"` unless given.
     * `:codec` - for the results and errors, `FerricStore.Codec.Raw` unless given.
-    * `:max_bytes` - the largest result to read, `65_536` unless given. One that is larger
-      makes the whole call an error, so give enough.
+    * `:max_bytes` - the largest result to read, as in `FerricStore.Flow.value_mget/3`.
+      Every result comes whole unless given.
     * `:timeout` - milliseconds to wait for each answer, `5_000` unless given.
 
   Returns a `FerricStore.Flow.ChildGroupResults`, or `nil` when there is no such Flow or it

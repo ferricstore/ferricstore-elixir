@@ -11,7 +11,9 @@ defmodule FerricStore.Flow.DurableStep do
     DurableStepClaim,
     DurableStepJournal,
     DurableStepOptions,
-    ResponseDecodeRuntime
+    LeaseKeeper,
+    ResponseDecodeRuntime,
+    ValueCommands
   }
 
   alias FerricStore.{ClientIdentity, RequestContext, Result, Types}
@@ -94,7 +96,9 @@ defmodule FerricStore.Flow.DurableStep do
   defp replay(client, job, ref, opts) do
     transport_opts = DurableStepOptions.transport_options(opts)
 
-    case NativeFlow.value_mget(client, %{"refs" => [ref]}, transport_opts) do
+    read = %{"refs" => [ref], "max_bytes" => ValueCommands.whole()}
+
+    case NativeFlow.value_mget(client, read, transport_opts) do
       {:ok, [encoded]} when is_binary(encoded) -> decode_replay(job, encoded, opts)
       {:ok, [nil]} -> invalid_response(:missing_committed_value)
       {:ok, _other} -> invalid_response(:unexpected_committed_value_response)
@@ -127,8 +131,12 @@ defmodule FerricStore.Flow.DurableStep do
       |> put_option(opts, "now_ms", :now_ms)
 
     case NativeFlow.extend_lease(client, payload, DurableStepOptions.transport_options(opts)) do
-      {:ok, record} -> DurableStepClaim.validate_extended(job, record)
-      {:error, _reason} = error -> DurableMutationOutcome.normalize(error)
+      {:ok, record} ->
+        LeaseKeeper.leased(job, Keyword.get(opts, :lease_ms))
+        DurableStepClaim.validate_extended(job, record)
+
+      {:error, _reason} = error ->
+        DurableMutationOutcome.normalize(error)
     end
   end
 
@@ -155,8 +163,12 @@ defmodule FerricStore.Flow.DurableStep do
                claim,
                Keyword.fetch!(opts, :to_state)
              ) do
-          {:ok, refreshed} -> {:ok, refreshed}
-          {:error, reason} -> DurableMutationOutcome.unknown({:error, reason})
+          {:ok, refreshed} ->
+            LeaseKeeper.moved(refreshed, Keyword.get(opts, :lease_ms))
+            {:ok, refreshed}
+
+          {:error, reason} ->
+            DurableMutationOutcome.unknown({:error, reason})
         end
 
       {:error, _reason} = error ->

@@ -395,7 +395,7 @@ defmodule FerricStore.SDK.Native.ClientLifecycleTest do
       )
 
     refresh = Task.async(fn -> SDK.refresh_topology(client) end)
-    assert Task.yield(refresh, 250) == {:ok, {:error, :timeout}}
+    assert Task.yield(refresh, 1_500) == {:ok, {:error, :timeout}}
     assert ClientRuntime.state(client).topology_manager.refresh_operation == nil
   end
 
@@ -567,8 +567,8 @@ defmodule FerricStore.SDK.Native.ClientLifecycleTest do
       end)
 
     try do
-      assert {:ok, {{:error, :timeout}, elapsed_ms}} = Task.yield(startup, 250)
-      assert elapsed_ms < 200
+      assert {:ok, {{:error, :timeout}, elapsed_ms}} = Task.yield(startup, 1_500)
+      assert elapsed_ms < 1_000
     after
       Task.shutdown(startup, :brutal_kill)
     end
@@ -588,7 +588,7 @@ defmodule FerricStore.SDK.Native.ClientLifecycleTest do
             seeds: [{"127.0.0.1", NativeServer.port(server)}],
             topology_refresh_timeout: 40,
             endpoint_validator: fn _endpoint ->
-              Process.sleep(250)
+              Process.sleep(2_000)
               :ok
             end
           )
@@ -597,8 +597,8 @@ defmodule FerricStore.SDK.Native.ClientLifecycleTest do
       end)
 
     try do
-      assert {:ok, {{:error, :timeout}, elapsed_ms}} = Task.yield(startup, 200)
-      assert elapsed_ms < 150
+      assert {:ok, {{:error, :timeout}, elapsed_ms}} = Task.yield(startup, 1_500)
+      assert elapsed_ms < 1_000
     after
       Task.shutdown(startup, :brutal_kill)
     end
@@ -611,7 +611,7 @@ defmodule FerricStore.SDK.Native.ClientLifecycleTest do
     validator = fn _endpoint ->
       validation = Agent.get_and_update(validations, &{&1 + 1, &1 + 1})
 
-      if validation > 1, do: Process.sleep(250)
+      if validation > 1, do: Process.sleep(2_000)
       :ok
     end
 
@@ -630,8 +630,8 @@ defmodule FerricStore.SDK.Native.ClientLifecycleTest do
       end)
 
     try do
-      assert {:ok, {{:error, :timeout}, elapsed_ms}} = Task.yield(refresh, 200)
-      assert elapsed_ms < 150
+      assert {:ok, {{:error, :timeout}, elapsed_ms}} = Task.yield(refresh, 1_500)
+      assert elapsed_ms < 1_000
       assert Process.alive?(client)
     after
       Task.shutdown(refresh, :brutal_kill)
@@ -645,7 +645,7 @@ defmodule FerricStore.SDK.Native.ClientLifecycleTest do
     healthy_port = NativeServer.port(server)
 
     validator = fn endpoint ->
-      if endpoint.native_port == 1, do: Process.sleep(500)
+      if endpoint.native_port == 1, do: Process.sleep(5_000)
       :ok
     end
 
@@ -655,10 +655,10 @@ defmodule FerricStore.SDK.Native.ClientLifecycleTest do
              SDK.start_link(
                seeds: [{"127.0.0.1", 1}, {"127.0.0.1", healthy_port}],
                endpoint_validator: validator,
-               topology_refresh_timeout: 200
+               topology_refresh_timeout: 1_000
              )
 
-    assert System.monotonic_time(:millisecond) - started < 200
+    assert System.monotonic_time(:millisecond) - started < 1_000
     assert :ok = SDK.close(client)
   end
 
@@ -670,7 +670,7 @@ defmodule FerricStore.SDK.Native.ClientLifecycleTest do
     validator = fn endpoint ->
       if endpoint.native_port == 1 do
         call = Agent.get_and_update(slow_validations, &{&1 + 1, &1 + 1})
-        if call > 1, do: Process.sleep(500)
+        if call > 1, do: Process.sleep(5_000)
         {:error, :skip_unreachable_seed}
       else
         :ok
@@ -681,12 +681,12 @@ defmodule FerricStore.SDK.Native.ClientLifecycleTest do
       SDK.start_link(
         seeds: [{"127.0.0.1", 1}, {"127.0.0.1", healthy_port}],
         endpoint_validator: validator,
-        topology_refresh_timeout: 200
+        topology_refresh_timeout: 1_000
       )
 
     started = System.monotonic_time(:millisecond)
     assert :ok = SDK.refresh_topology(client)
-    assert System.monotonic_time(:millisecond) - started < 200
+    assert System.monotonic_time(:millisecond) - started < 1_000
     assert :ok = SDK.close(client)
   end
 

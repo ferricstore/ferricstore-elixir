@@ -70,6 +70,8 @@ defmodule FerricStore.DeadlineTaskTest do
     worker_monitor = Process.monitor(worker)
     Process.exit(caller, :kill)
 
-    assert_receive {:DOWN, ^worker_monitor, :process, ^worker, :killed}, 1_000
+    # Already gone when the monitor reached it, or killed after that.
+    assert_receive {:DOWN, ^worker_monitor, :process, ^worker, reason}, 1_000
+    assert reason in [:killed, :noproc]
   end
 end

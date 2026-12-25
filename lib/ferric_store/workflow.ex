@@ -98,8 +98,10 @@ defmodule FerricStore.Workflow do
     * `:initial_state` - the state that `start/3` begins in, `"queued"` unless given.
     * `:worker` - a name for this worker, `"elixir-workflow"` unless given. It shows up as
       the owner of a Flow, so put the machine into it.
-    * `:lease_ms` - how long a claim holds a Flow, `30_000` unless given. Take longer than
-      the longest step; only `step/3` and `advance/3` extend it.
+    * `:lease_ms` - how long a claim holds a Flow, `30_000` unless given. A worker extends
+      it while it works, so it says how soon others take over from one that died. In a loop
+      of your own take longer than the longest step; only `step/3` and `advance/3` extend
+      it there.
     * `:codec` - see `FerricStore.Codec`. `FerricStore.Codec.Raw`, which takes binaries,
       unless given. Every program that works on these Flows needs the same one.
 
@@ -172,17 +174,22 @@ defmodule FerricStore.Workflow do
   def claim(%__MODULE__{} = workflow, state, opts \\ []) do
     with_flow_options(
       :claim_due,
-      [
-        state: state,
-        worker: workflow.worker,
-        lease_ms: workflow.lease_ms,
-        include_record: true,
-        payload: true,
-        codec: workflow.codec
-      ],
+      [{:state, state} | claim_defaults(workflow)],
       opts,
       &Flow.claim_due(workflow.client, workflow.type, &1)
     )
+  end
+
+  @doc false
+  @spec claim_defaults(t()) :: keyword()
+  def claim_defaults(%__MODULE__{} = workflow) do
+    [
+      worker: workflow.worker,
+      lease_ms: workflow.lease_ms,
+      include_record: true,
+      payload: true,
+      codec: workflow.codec
+    ]
   end
 
   @doc """

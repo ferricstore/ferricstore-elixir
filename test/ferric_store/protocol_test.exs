@@ -132,12 +132,14 @@ defmodule FerricStore.ProtocolTest do
     end
   end
 
-  test "rejects duplicate map keys received from the wire" do
+  # FerricStore 0.12.26 sends the code of a governance refusal twice, the second
+  # time as a general "error".
+  test "takes the first of the values that a map gives to one key" do
     encoded =
       <<6, 2::32, 1::32, "a", Protocol.encode_value(1)::binary, 1::32, "a",
         Protocol.encode_value(2)::binary>>
 
-    assert {:error, {:duplicate_map_key, %{bytes: 1}}} = Protocol.decode_value(encoded)
+    assert Protocol.decode_value(encoded) == {:ok, %{"a" => 1}, ""}
   end
 
   test "rejects out-of-range request header fields instead of truncating them" do

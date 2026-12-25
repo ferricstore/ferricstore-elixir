@@ -7,8 +7,17 @@ defmodule FerricStore.SDK.Native.ConnectionPending do
     ConnectionPendingRegistration
   }
 
-  defdelegate register(state, target, opcode, payload, lane_id, timeout, deadline),
-    to: ConnectionPendingRegistration
+  defdelegate register(
+                state,
+                target,
+                opcode,
+                payload,
+                lane_id,
+                timeout,
+                deadline,
+                server_wait \\ 0
+              ),
+              to: ConnectionPendingRegistration
 
   defdelegate cancel_target(state, target), to: ConnectionDiscardedResponse, as: :cancel_target
   defdelegate drop(state, request_id, pending), to: ConnectionPendingLifecycle

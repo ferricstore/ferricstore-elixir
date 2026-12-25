@@ -1,7 +1,8 @@
 defmodule FerricStore.Queue.BatchRunner do
   @moduledoc false
 
-  alias FerricStore.OptionList
+  alias FerricStore.Flow.LeaseKeeper
+  alias FerricStore.{OptionList, Result, Types}
 
   @max_concurrency 256
   @max_options 65
@@ -16,26 +17,53 @@ defmodule FerricStore.Queue.BatchRunner do
     end
   end
 
-  @spec map(list(), (term() -> term()), (term(), term() -> term()), pos_integer()) :: list()
-  def map([], _settle_job, _settle_task_exit, _max_concurrency), do: []
+  @doc """
+  Settles every job in a process of its own, and returns the results in the order
+  of the jobs. The leases are kept until then.
+  """
+  @spec map([map()], (map() -> term()), (map(), term() -> term()), pos_integer(), lease) ::
+          [term()]
+        when lease: {pid(), pos_integer() | nil}
+  def map([], _settle_job, _settle_task_exit, _max_concurrency, _lease), do: []
 
-  def map(jobs, settle_job, settle_task_exit, max_concurrency) do
+  def map(jobs, settle_job, settle_task_exit, max_concurrency, {client, lease_ms}) do
     {:ok, supervisor} = Task.Supervisor.start_link()
+    leases = LeaseKeeper.hold(jobs, client, lease_ms)
+    jobs = Enum.with_index(jobs)
 
     try do
       results =
-        Task.Supervisor.async_stream_nolink(supervisor, jobs, settle_job,
+        Task.Supervisor.async_stream_nolink(
+          supervisor,
+          jobs,
+          fn {job, index} -> settle(leases, index, job, settle_job) end,
           max_concurrency: max_concurrency,
           ordered: true,
           timeout: :infinity
         )
 
       Enum.zip_with(jobs, results, fn
-        _job, {:ok, result} -> result
-        job, {:exit, reason} -> settle_task_exit.(job, reason)
+        _job, {:ok, result} ->
+          result
+
+        {job, index}, {:exit, reason} ->
+          LeaseKeeper.settled(leases, index)
+          settle_task_exit.(job, reason)
       end)
     after
+      LeaseKeeper.release(leases)
       Supervisor.stop(supervisor)
+    end
+  end
+
+  defp settle(leases, index, job, settle_job) do
+    if LeaseKeeper.lost?(leases, index) do
+      Result.error({:flow_lease_lost, Types.get(job, :id)})
+    else
+      LeaseKeeper.carry(leases, index, job)
+      result = settle_job.(job)
+      LeaseKeeper.settled(leases, index)
+      result
     end
   end
 

@@ -210,8 +210,11 @@ defmodule FerricStore.Flow.DurableStepTest do
     assert_receive {:request, extend_opcode, _route, _payload, []}
     assert extend_opcode == Opcodes.flow_extend_lease()
 
-    assert_receive {:request, value_opcode, _route, %{"refs" => ["value-ref"]}, []}
+    assert_receive {:request, value_opcode, _route, %{"refs" => ["value-ref"]} = read, []}
     assert value_opcode == Opcodes.flow_value_mget()
+    # ferricstore2 leaves values over 64 KiB out unless it is told not to.
+    assert %{"max_bytes" => max_bytes} = read
+    assert max_bytes >= 64 * 1024 * 1024
     continue_opcode = Opcodes.flow_step_continue()
     refute_receive {:request, ^continue_opcode, _route, _payload, _opts}
   end

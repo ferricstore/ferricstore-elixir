@@ -2,10 +2,13 @@ defmodule FerricStore.Flow.PolicyNormalizer do
   @moduledoc false
 
   alias FerricStore.DeadlineBudget
-  alias FerricStore.Flow.{PolicyStateTraversal, PolicyValueNormalizer}
+  alias FerricStore.Flow.{PolicyRunningLimit, PolicyStateTraversal, PolicyValueNormalizer}
 
   def normalize(map) do
-    Map.new(map, fn {key, value} -> {key, PolicyValueNormalizer.normalize(key, value)} end)
+    Map.new(map, fn
+      {"states", states} -> {"states", normalize_states(states)}
+      {key, value} -> {key, PolicyValueNormalizer.normalize(key, value)}
+    end)
   end
 
   @spec normalize(map(), DeadlineBudget.t()) :: {:ok, map()} | {:error, :timeout}
@@ -30,11 +33,21 @@ defmodule FerricStore.Flow.PolicyNormalizer do
     end)
   end
 
+  defp normalize_states(nil), do: nil
+  defp normalize_states(states), do: Map.new(states, &normalize_state/1)
+
+  defp normalize_states(nil, _budget), do: {:ok, nil}
+
   defp normalize_states(states, budget) do
-    PolicyStateTraversal.reduce(states, %{}, budget, fn {state, policy}, normalized ->
-      state = if is_atom(state), do: Atom.to_string(state), else: state
-      policy = PolicyValueNormalizer.normalize(nil, policy)
+    PolicyStateTraversal.reduce(states, %{}, budget, fn entry, normalized ->
+      {state, policy} = normalize_state(entry)
       {:ok, Map.put(normalized, state, policy)}
     end)
+  end
+
+  defp normalize_state({state, policy}) do
+    state = if is_atom(state), do: Atom.to_string(state), else: state
+    policy = nil |> PolicyValueNormalizer.normalize(policy) |> PolicyRunningLimit.to_governance()
+    {state, policy}
   end
 end

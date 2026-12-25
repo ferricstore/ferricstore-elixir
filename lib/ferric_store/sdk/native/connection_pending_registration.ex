@@ -12,9 +12,10 @@ defmodule FerricStore.SDK.Native.ConnectionPendingRegistration do
           term(),
           non_neg_integer(),
           timeout(),
-          integer() | :infinity
+          integer() | :infinity,
+          non_neg_integer()
         ) :: {:ok, map()}
-  def register(state, target, opcode, payload, lane_id, timeout, deadline) do
+  def register(state, target, opcode, payload, lane_id, timeout, deadline, server_wait \\ 0) do
     request_id = SessionPolicy.available_request_id(state.next_request_id, state.pending)
     timeout_token = make_ref()
     encode_token = make_ref()
@@ -28,6 +29,7 @@ defmodule FerricStore.SDK.Native.ConnectionPendingRegistration do
       timeout_token: timeout_token,
       encode_token: encode_token,
       timeout: timeout,
+      server_wait: server_wait,
       deadline: deadline,
       phase: :encoding,
       response_context: nil,

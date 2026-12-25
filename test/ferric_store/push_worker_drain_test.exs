@@ -93,6 +93,40 @@ defmodule FerricStore.PushWorkerDrainTest do
     refute_received {:started, _id, _handler}
   end
 
+  test "a push worker that is stopped hands back what it was sent", context do
+    worker = start_worker(context)
+    assert_receive {:native_server_request, %{opcode: @subscribe, socket: socket}}, 2_000
+    push(socket, ["a", "b"])
+    assert_receive {:started, "a", handler}, 2_000
+    push(socket, ["c"])
+    Process.sleep(20)
+    id = worker_id(worker)
+
+    supervisor =
+      Process.info(worker, :dictionary) |> elem(1) |> Keyword.fetch!(:"$ancestors") |> hd()
+
+    stopping = Task.async(fn -> Supervisor.terminate_child(supervisor, id) end)
+    assert_receive {:native_server_request, %{opcode: @release_many, payload: payload}}, 2_000
+    assert Enum.map(payload["items"], &hd/1) == ["b", "c", "late"]
+    send(handler, :return)
+    assert Task.await(stopping) == :ok
+  end
+
+  for {how, stop} <- [supervisor: :stop_supervised, caller: :stop] do
+    test "an idle push worker that its #{how} stops releases a late batch", context do
+      worker = start_worker(context)
+      assert_receive {:native_server_request, %{opcode: @subscribe}}, 2_000
+
+      case unquote(stop) do
+        :stop -> :ok = QueueWorker.stop(worker)
+        :stop_supervised -> :ok = stop_supervised(worker_id(worker))
+      end
+
+      assert_receive {:native_server_request, %{opcode: @release_many, payload: payload}}, 2_000
+      assert Enum.map(payload["items"], &hd/1) == ["late"]
+    end
+  end
+
   test "a batch that reaches the worker with the drain is released", context do
     for _round <- 1..20 do
       worker = start_worker(context)
@@ -170,8 +204,13 @@ defmodule FerricStore.PushWorkerDrainTest do
          receive do: (:return -> :ok)
        end}
 
-    start_supervised!(Supervisor.child_spec(child, id: make_ref(), restart: :temporary))
+    id = make_ref()
+    worker = start_supervised!(Supervisor.child_spec(child, id: id, restart: :temporary))
+    Process.put({:worker_id, worker}, id)
+    worker
   end
+
+  defp worker_id(worker), do: Process.get({:worker_id, worker})
 
   defp push(socket, ids) do
     jobs =

@@ -152,5 +152,8 @@ defmodule FerricStore.SDK.Native.ConnectionInfoRuntime do
   def handle({:ssl_error, socket, reason}, %{transport: :ssl, socket: socket} = state),
     do: ConnectionSocketRuntime.down(reason, state)
 
+  def handle({:DOWN, _ref, :process, owner, _reason}, %{endpoint: %{owner: owner}} = state),
+    do: {:stop, :normal, state}
+
   def handle(_message, state), do: {:noreply, state}
 end

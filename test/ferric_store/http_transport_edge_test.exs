@@ -172,30 +172,8 @@ defmodule FerricStore.HTTPTransportEdgeTest do
   alias FerricStore.SDK.Native.Client, as: NativeClient
 
   test "a real HTTP/2 connection executes concurrent SDK commands" do
-    files = FerricStore.HTTPTestTLS.files()
-
-    assert {:ok, listener} =
-             Bandit.start_link(
-               certfile: files.certfile,
-               http_1_options: [enabled: false],
-               keyfile: files.keyfile,
-               plug: {FerricStore.HTTP2TestHandler, self()},
-               port: 0,
-               scheme: :https,
-               startup_log: false
-             )
-
-    Process.unlink(listener)
-
-    on_exit(fn ->
-      if Process.alive?(listener), do: Supervisor.stop(listener)
-      File.rm_rf!(files.directory)
-    end)
-
-    {:ok, {_address, port}} = ThousandIsland.listener_info(listener)
-
     assert {:ok, client} =
-             SDK.from_url("https://127.0.0.1:#{port}",
+             SDK.from_url("https://127.0.0.1:#{start_http2_server()}",
                http2: true,
                username: "worker",
                password: "secret"
@@ -213,6 +191,26 @@ defmodule FerricStore.HTTPTransportEdgeTest do
       assert Base.decode64!(encoded) == "worker:secret"
     end
 
+    assert :ok = SDK.close(client)
+  end
+
+  # Over a long way the handshakes take their time.
+  test "commands wait for an HTTP/2 connection as long as they may take" do
+    port = start_slow_way(start_http2_server(), 800)
+    assert {:ok, client} = SDK.from_url("https://127.0.0.1:#{port}", http2: true)
+    assert {:ok, "PONG"} = SDK.ping(client)
+    assert :ok = SDK.close(client)
+  end
+
+  test "a command says that no HTTP/2 connection could be made" do
+    {:ok, listener} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
+    {:ok, port} = :inet.port(listener)
+    :gen_tcp.close(listener)
+
+    assert {:ok, client} =
+             SDK.from_url("https://127.0.0.1:#{port}", http2: true, timeout: 300)
+
+    assert {:error, %Error{reason: %Finch.Error{reason: :pool_not_available}}} = SDK.ping(client)
     assert :ok = SDK.close(client)
   end
 
@@ -523,6 +521,58 @@ defmodule FerricStore.HTTPTransportEdgeTest do
     counter = :atomics.new(1, signed: false)
     state = %{counter: counter, owner: owner, tag: tag}
     start_clear_server(FerricStore.HTTPAdmissionTestHandler, state)
+  end
+
+  defp start_http2_server do
+    files = FerricStore.HTTPTestTLS.files()
+
+    assert {:ok, listener} =
+             Bandit.start_link(
+               certfile: files.certfile,
+               http_1_options: [enabled: false],
+               keyfile: files.keyfile,
+               plug: {FerricStore.HTTP2TestHandler, self()},
+               port: 0,
+               scheme: :https,
+               startup_log: false
+             )
+
+    Process.unlink(listener)
+
+    on_exit(fn ->
+      if Process.alive?(listener), do: Supervisor.stop(listener)
+      File.rm_rf!(files.directory)
+    end)
+
+    {:ok, {_address, port}} = ThousandIsland.listener_info(listener)
+    port
+  end
+
+  # Passes everything on, but the first bytes of the client late.
+  defp start_slow_way(port, delay_ms) do
+    options = [:binary, active: true, ip: {127, 0, 0, 1}]
+    {:ok, listener} = :gen_tcp.listen(0, options)
+
+    spawn_link(fn ->
+      {:ok, client} = :gen_tcp.accept(listener)
+      {:ok, server} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: true])
+      Process.sleep(delay_ms)
+      pass_on(%{client => server, server => client})
+    end)
+
+    {:ok, port} = :inet.port(listener)
+    port
+  end
+
+  defp pass_on(ways) do
+    receive do
+      {:tcp, from, bytes} ->
+        :gen_tcp.send(ways[from], bytes)
+        pass_on(ways)
+
+      {:tcp_closed, _socket} ->
+        :ok
+    end
   end
 
   defp start_clear_server(handler, handler_state) do

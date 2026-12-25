@@ -73,9 +73,9 @@ defmodule FerricStore.SDK.Flow do
   Effects, approvals, budgets, limits and circuits are records that all workers share. The
   server does not act on them by itself: an approval that is granted moves no Flow, and an
   open circuit blocks no claim. Your code asks, and does what the answer says. The one
-  exception is the limit in a policy, see `request/4`.
+  exception is `:max_running` in a policy, see `policy_set/3`.
   """
-  alias FerricStore.Flow.{PolicyCommand, PolicyResponse, QueryRequest}
+  alias FerricStore.Flow.{PolicyCommand, PolicyRequest, PolicyResponse, QueryRequest}
   alias FerricStore.FlowRouting
   alias FerricStore.Protocol.Opcodes
   alias FerricStore.RequestContext
@@ -122,7 +122,8 @@ defmodule FerricStore.SDK.Flow do
     `[id, partition_key, lease_token, fencing_token]`; with `_state`, `_attrs` or
     `_state_attrs` at the end, it has the state it was claimed from and the attributes too.
 
-    With `:block_ms` give a longer `:timeout`. Returns `{:ok, jobs}`.
+    With `:block_ms` the call may take that much longer than others, unless you give a
+    `:timeout`. Returns `{:ok, jobs}`.
 
     ## Examples
 
@@ -244,7 +245,7 @@ defmodule FerricStore.SDK.Flow do
 
     For work that takes longer than a lease, such as encoding a video. Claim with a short
     lease, so that a crash is noticed soon, and call this now and then while you work: every
-    10 seconds for a lease of 30. The workers of this SDK do not do it for you.
+    10 seconds for a lease of 30. The workers of this SDK do it by themselves.
 
       * `:id`, `:lease_token`, `:fencing_token` - from the claim. Required.
       * `:partition_key` - the partition of the Flow.
@@ -1509,7 +1510,7 @@ defmodule FerricStore.SDK.Flow do
   Sets how all Flows of a type behave. The same as `FerricStore.Flow.policy_set/3`, which
   explains the fields, with the type and the options in one map.
 
-  Takes `:type` (required), `:retry`, `:max_active_ms`, `:max_releases`,
+  Takes `:type` (required), `:retry`, `:retention`, `:max_active_ms`, `:max_releases`,
   `:indexed_attributes`, `:indexed_state_meta`, `:states`, `:replace` and
   `:expected_generation`.
 
@@ -1531,7 +1532,6 @@ defmodule FerricStore.SDK.Flow do
           | {:error, FerricStore.Flow.StalePolicyGenerationError.t() | term()}
   def policy_set(client, payload \\ %{}, opts \\ []) do
     with :ok <- validate_payload(payload),
-         {:ok, opcode} <- Opcodes.fetch(:flow_policy_set),
          {:ok, context} <- PreparedRequests.prepare(opts, [:key, :route_key]),
          {:ok, payload} <- normalize_payload(payload, context),
          {:ok, type} <- policy_type(payload),
@@ -1541,9 +1541,10 @@ defmodule FerricStore.SDK.Flow do
              Map.delete(payload, "type"),
              RequestContext.budget(context)
            ),
+         {:ok, opcode, command} <- PolicyRequest.build(normalized),
          :ok <- RequestContext.ensure_active(context) do
       client
-      |> dispatch(opcode, normalized, opts, context)
+      |> dispatch(opcode, command, opts, context)
       |> PolicyResponse.decode(type, normalized)
     end
   end
@@ -1589,21 +1590,13 @@ defmodule FerricStore.SDK.Flow do
   checks of the other functions. The options are those of
   [every function](#module-arguments-and-answers).
 
-  It is also the way to set a limit on how many Flows of a type run at once, which
-  `policy_set/3` refuses at present. Claims then hand out no more than that, whichever
-  workers ask, and return an error with the code `GOVERNANCE_LIMIT_EXCEEDED` when there is no
-  room.
-
   Returns `{:ok, answer}` or `{:error, reason}`, such as `{:unknown_opcode, name}`.
 
   ## Examples
 
-      # Never render more than two videos at the same time, on all machines together.
-      {:ok, _policy} =
-        FerricStore.SDK.Flow.request(client, :flow_policy_set, %{
-          type: "render",
-          states: %{"queued" => %{governance: %{limits: %{running: %{limit: 2}}}}}
-        })
+      # The policy as the server sends it, not as a struct.
+      {:ok, %{"generation" => _generation}} =
+        FerricStore.SDK.Flow.request(client, :flow_policy_get, %{type: "render"})
   """
   @spec request(pid(), non_neg_integer() | atom() | binary(), term(), keyword()) ::
           {:ok, term()} | {:error, term()}
@@ -1612,9 +1605,13 @@ defmodule FerricStore.SDK.Flow do
          {:ok, resolved_opcode} <- Opcodes.fetch(opcode),
          {:ok, context} <- PreparedRequests.prepare(opts, [:key, :route_key]),
          {:ok, payload} <- normalize_payload(payload, context) do
-      dispatch(client, resolved_opcode, payload, opts, context)
+      dispatch(client, resolved_opcode, without_endless_wait(payload), opts, context)
     end
   end
+
+  # A server that is sent a 0 waits until there is a Flow, however long that is.
+  defp without_endless_wait(%{"block_ms" => 0} = payload), do: Map.delete(payload, "block_ms")
+  defp without_endless_wait(payload), do: payload
 
   defp dispatch(client, opcode, payload, opts, context) do
     case FlowRouting.resolve_payload(opcode, payload, opts, RequestContext.budget(context)) do

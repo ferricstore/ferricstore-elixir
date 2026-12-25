@@ -127,9 +127,12 @@ defmodule FerricStore.SDK.Native.ConnectionDecoderLifecycleTest do
     end)
 
     monitor = Process.monitor(worker)
+    assert Process.alive?(worker)
 
     Process.exit(owner, :kill)
 
-    assert_receive {:DOWN, ^monitor, :process, ^worker, :killed}, 1_000
+    # The owner's exit can reach the decoder before the monitor does. It is then :noproc.
+    assert_receive {:DOWN, ^monitor, :process, ^worker, reason}, 1_000
+    assert reason in [:killed, :noproc]
   end
 end

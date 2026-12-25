@@ -1254,6 +1254,40 @@ defmodule FerricStore.ClientIntegrationTest do
            } = FerricStore.Flow.policy_get(client, type)
   end
 
+  test "a policy says how long a type keeps its Flows", %{client: client} do
+    type = unique("policy-retention")
+
+    assert %PolicySnapshot{generation: generation, retention: retention, states: states} =
+             FerricStore.Flow.policy_set(client, type,
+               retention: [ttl_ms: 86_400_000, history_max_events: 50],
+               retry: [max_retries: 7, backoff: [kind: :fixed, base_ms: 10]],
+               states: %{"queued" => [mode: :fifo, retention: [ttl_ms: 60_000]]}
+             )
+
+    assert %{"ttl_ms" => 86_400_000, "history_max_events" => 50} = retention
+    assert %{"queued" => %{"retention" => %{"ttl_ms" => 60_000}}} = states
+
+    assert %PolicySnapshot{
+             generation: ^generation,
+             retention: ^retention,
+             retry: %{"max_retries" => 7, "backoff" => %{"kind" => "fixed", "base_ms" => 10}}
+           } = FerricStore.Flow.policy_get(client, type)
+  end
+
+  test "a policy caps how many Flows of a state run", %{client: client} do
+    type = unique("policy-limit")
+
+    assert %PolicySnapshot{states: %{"queued" => %{"governance" => limit}}} =
+             FerricStore.Flow.policy_set(client, type, states: %{"queued" => [max_running: 2]})
+
+    assert %{"limits" => %{"running" => %{"limit" => 2}}} = limit
+
+    assert %PolicySnapshot{states: states} =
+             FerricStore.Flow.policy_set(client, type, states: %{"queued" => [max_running: nil]})
+
+    assert states["queued"]["governance"] == nil
+  end
+
   test "flow FIFO state policy is opt-in and partition scoped", %{client: client} do
     suffix = unique("fifo-policy")
     type = "#{suffix}-type"

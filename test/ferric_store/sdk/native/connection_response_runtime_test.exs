@@ -201,8 +201,7 @@ defmodule FerricStore.SDK.Native.ConnectionResponseRuntimeTest do
         data_in_flight: 0,
         event_handler: self(),
         decode: {:response, request_id},
-        configured_max_in_flight: 8,
-        configured_max_in_flight_per_lane: 8
+        configured_in_flight: %{connection: 8, lane: 8}
       })
 
     assert {:noreply, discarded_state} =
@@ -259,8 +258,7 @@ defmodule FerricStore.SDK.Native.ConnectionResponseRuntimeTest do
         data_in_flight: 0,
         event_handler: self(),
         decode: {:response, request_id},
-        configured_max_in_flight: 8,
-        configured_max_in_flight_per_lane: 8
+        configured_in_flight: %{connection: 8, lane: 8}
       })
 
     assert {:noreply, final_state} =
@@ -305,8 +303,7 @@ defmodule FerricStore.SDK.Native.ConnectionResponseRuntimeTest do
       |> Map.merge(%{
         data_in_flight: 0,
         event_handler: self(),
-        configured_max_in_flight: 8,
-        configured_max_in_flight_per_lane: 8
+        configured_in_flight: %{connection: 8, lane: 8}
       })
 
     body =

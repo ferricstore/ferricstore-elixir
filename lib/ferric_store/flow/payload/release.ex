@@ -1,7 +1,7 @@
 defmodule FerricStore.Flow.Payload.Release do
   @moduledoc false
 
-  import FerricStore.Flow.Payload.Normalize, only: [now_ms: 0, put_if_present: 3]
+  import FerricStore.Flow.Payload.Normalize, only: [put_if_present: 3]
 
   alias FerricStore.{BoundedList, DeadlineBudget, RequestLimits}
   alias FerricStore.Flow.Payload.ClaimedItem
@@ -45,7 +45,7 @@ defmodule FerricStore.Flow.Payload.Release do
   # The reason is text for the Flow's history, so no codec touches it.
   defp put_shared(payload, opts) do
     payload
-    |> Map.put("now_ms", Keyword.get(opts, :now_ms, now_ms()))
+    |> put_if_present("now_ms", Keyword.get(opts, :now_ms))
     |> put_if_present("partition_key", Keyword.get(opts, :partition_key))
     |> put_if_present("run_at_ms", Keyword.get(opts, :run_at_ms))
     |> put_if_present("reason", Keyword.get(opts, :reason))

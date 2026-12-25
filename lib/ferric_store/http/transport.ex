@@ -6,6 +6,9 @@ defmodule FerricStore.HTTP.Transport do
 
   @redirect_statuses [301, 302, 303, 307, 308]
   @max_redirects 10
+  @connection_retry_ms 5
+  # The command itself would run out first, unless its caller gave it longer.
+  @longest_connection_wait_ms 10_000
 
   def post(%Options{} = config, commands, %DeadlineBudget{} = budget) do
     with :ok <- DeadlineBudget.ensure_active(budget),
@@ -54,11 +57,17 @@ defmodule FerricStore.HTTP.Transport do
     request = Finch.build(method, url, headers, body)
     initial = %{status: nil, headers: [], body: [], size: 0, error: nil}
     opts = [receive_timeout: timeout, pool_timeout: timeout, request_timeout: timeout]
-
-    stream_with_retry(request, config, initial, opts, 100)
+    stream_with_retry(request, config, initial, opts, connection_wait(timeout))
   end
 
-  defp stream_with_retry(request, config, initial, opts, attempts) do
+  # Ends before the command does, so that its error can say why. The connection
+  # of an HTTP/2 pool is there once its handshakes are done.
+  defp connection_wait(timeout) do
+    wait = min(timeout, @longest_connection_wait_ms)
+    DeadlineBudget.new(wait - div(wait, 10))
+  end
+
+  defp stream_with_retry(request, config, initial, opts, wait) do
     case Finch.stream_while(request, config.pool, initial, &stream_event(&1, &2, config), opts) do
       {:ok, %{error: nil, status: status} = acc} when is_integer(status) ->
         {:ok, status, acc.headers, acc.body |> Enum.reverse() |> IO.iodata_to_binary()}
@@ -67,23 +76,28 @@ defmodule FerricStore.HTTP.Transport do
         {:error, reason}
 
       {:error, reason} ->
-        retry_stream(request, config, initial, opts, attempts, reason)
+        retry_stream(request, config, initial, opts, wait, reason)
 
       {:error, reason, _acc} ->
-        retry_stream(request, config, initial, opts, attempts, reason)
+        retry_stream(request, config, initial, opts, wait, reason)
     end
   end
 
-  defp retry_stream(request, config, initial, opts, attempts, %Finch.Error{reason: reason})
-       when attempts > 0 and reason in [:connection_not_ready, :pool_not_available] do
-    receive do
-    after
-      5 -> stream_with_retry(request, config, initial, opts, attempts - 1)
+  defp retry_stream(request, config, initial, opts, wait, %Finch.Error{reason: reason} = error)
+       when reason in [:connection_not_ready, :pool_not_available] do
+    case DeadlineBudget.ensure_active(wait) do
+      :ok ->
+        receive do
+        after
+          @connection_retry_ms -> stream_with_retry(request, config, initial, opts, wait)
+        end
+
+      {:error, :timeout} ->
+        {:error, error}
     end
   end
 
-  defp retry_stream(_request, _config, _initial, _opts, _attempts, reason),
-    do: {:error, reason}
+  defp retry_stream(_request, _config, _initial, _opts, _wait, reason), do: {:error, reason}
 
   defp stream_event({:status, status}, acc, _config),
     do: {:cont, %{acc | status: status}}

@@ -6,7 +6,7 @@ defmodule FerricStore.Flow.PolicyOptionStructure do
   @retry_options ~w(max_retries backoff exhausted_to)
   @backoff_options ~w(kind base_ms max_ms jitter_pct)
   @retention_options ~w(ttl_ms history_max_events)
-  @state_options ~w(mode retry retention)
+  @state_options ~w(mode retry retention max_running governance)
   @max_nested_options 16
 
   def option_map(opts) when is_map(opts) and map_size(opts) <= @max_nested_options,

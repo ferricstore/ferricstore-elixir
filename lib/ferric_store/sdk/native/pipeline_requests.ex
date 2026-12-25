@@ -1,7 +1,7 @@
 defmodule FerricStore.SDK.Native.PipelineRequests do
   @moduledoc false
 
-  alias FerricStore.{AsyncDelivery, AsyncRequest, RequestContext, RequestOptions}
+  alias FerricStore.{AsyncDelivery, AsyncRequest, BlockingBudget, RequestContext, RequestOptions}
   alias FerricStore.Protocol.{Opcodes, PipelineRequest}
 
   alias FerricStore.SDK.Native.{
@@ -25,15 +25,13 @@ defmodule FerricStore.SDK.Native.PipelineRequests do
          :ok <- RequestContext.ensure_active(context),
          {:ok, command_count, generation_cas?} <- command_count(commands, context),
          :ok <- RequestContext.ensure_active(context) do
-      context = RequestRetrySafety.classify(context, generation_cas?)
-      context = RequestContext.with_batch_item_count(context, command_count)
-
       payload = %PipelineRequest{
         commands: commands,
         command_count: command_count,
         options: pipeline_options
       }
 
+      context = pipeline_context(context, payload, generation_cas?)
       PipelineExecution.submit(client, commands, pipeline_options, payload, context)
     end
   end
@@ -52,14 +50,13 @@ defmodule FerricStore.SDK.Native.PipelineRequests do
            :ok <- RequestContext.ensure_active(context),
            {:ok, command_count, generation_cas?} <- command_count(commands, context),
            :ok <- RequestContext.ensure_active(context) do
-        context = RequestRetrySafety.classify(context, generation_cas?)
-        context = RequestContext.with_batch_item_count(context, command_count)
-
         payload = %PipelineRequest{
           commands: commands,
           command_count: command_count,
           options: pipeline_options
         }
+
+        context = pipeline_context(context, payload, generation_cas?)
 
         CoordinatorCall.submit_async(
           client,
@@ -80,6 +77,13 @@ defmodule FerricStore.SDK.Native.PipelineRequests do
     ref = AsyncDelivery.new()
     AsyncDelivery.deliver(ref, AsyncRequest, {:error, {:invalid_pipeline, :expected_list}})
     ref
+  end
+
+  defp pipeline_context(context, payload, generation_cas?) do
+    context
+    |> RequestRetrySafety.classify(generation_cas?)
+    |> RequestContext.with_batch_item_count(payload.command_count)
+    |> RequestContext.wait_at_server(BlockingBudget.for_request(Opcodes.pipeline(), payload))
   end
 
   defp command_count(commands, context),

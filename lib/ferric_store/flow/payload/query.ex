@@ -46,7 +46,7 @@ defmodule FerricStore.Flow.Payload.Query do
     |> put_if_present("partition_key", Keyword.get(opts, :partition_key))
     |> put_if_present("partition_keys", Keyword.get(opts, :partition_keys))
     |> put_if_present("priority", Keyword.get(opts, :priority))
-    |> put_if_present("block_ms", Keyword.get(opts, :block_ms))
+    |> put_if_present("block_ms", block_ms(Keyword.get(opts, :block_ms)))
     |> put_if_present("payload", Keyword.get(opts, :payload))
     |> put_if_present("payload_max_bytes", Keyword.get(opts, :payload_max_bytes))
     |> put_if_present("values", Keyword.get(opts, :values))
@@ -57,6 +57,10 @@ defmodule FerricStore.Flow.Payload.Query do
     |> put_if_present("fork_arm", Keyword.get(opts, :fork_arm))
     |> ClaimPreference.put(opts)
   end
+
+  # A server that is sent a 0 waits without end.
+  defp block_ms(0), do: nil
+  defp block_ms(block_ms), do: block_ms
 
   defp put_claim_state(map, opts) do
     case {Keyword.get(opts, :states), Keyword.get(opts, :state)} do

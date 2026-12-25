@@ -1,6 +1,8 @@
 defmodule FerricStore.SDK.Native.ConnectionDiscardedResponse do
   @moduledoc false
 
+  alias FerricStore.Timeout
+
   alias FerricStore.SDK.Native.{
     Codec,
     ConnectionDiscardedControlResponse,
@@ -8,6 +10,8 @@ defmodule FerricStore.SDK.Native.ConnectionDiscardedResponse do
     ConnectionPendingLifecycle,
     ConnectionTimers
   }
+
+  @grace_ms 5_000
 
   @spec cancel_target(map(), term()) :: map()
   def cancel_target(state, target) do
@@ -130,15 +134,19 @@ defmodule FerricStore.SDK.Native.ConnectionDiscardedResponse do
   defp discard_phase(:decoding), do: :discarding_decoding
   defp discard_phase(_phase), do: :discarding
 
-  defp grace_timeout(_state, %{timeout: timeout})
-       when is_integer(timeout) and timeout > 0,
-       do: timeout
+  # The server answers when its own wait is over, however short its caller's was.
+  defp grace_timeout(_state, %{timeout: timeout, server_wait: server_wait})
+       when is_integer(timeout) and server_wait > 0,
+       do: timeout |> max(@grace_ms) |> Timeout.add_margin(server_wait)
+
+  defp grace_timeout(_state, %{timeout: timeout}) when is_integer(timeout) and timeout > 0,
+    do: timeout
 
   defp grace_timeout(%{drain: %{timeout: timeout}}, _pending)
        when is_integer(timeout) and timeout > 0,
        do: timeout
 
-  defp grace_timeout(_state, _pending), do: 5_000
+  defp grace_timeout(_state, _pending), do: @grace_ms
 
   defp delete_target(pending_targets, target, request_id) do
     case Map.fetch(pending_targets, target) do

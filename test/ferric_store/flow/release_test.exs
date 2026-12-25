@@ -116,7 +116,7 @@ defmodule FerricStore.Flow.ReleaseTest do
 
   test "a release without a time or a reason sends neither" do
     payload = Payload.release_payload("job-1", lease_token: "lease", fencing_token: 3)
-    assert Enum.sort(Map.keys(payload)) == ~w(fencing_token id lease_token now_ms)
+    assert Enum.sort(Map.keys(payload)) == ~w(fencing_token id lease_token)
   end
 
   test "the reason is plain text, whatever the codec" do

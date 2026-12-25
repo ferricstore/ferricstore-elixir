@@ -3,7 +3,7 @@ defmodule FerricStore.FlowTest do
 
   alias FerricStore.Codec.Term
   alias FerricStore.Flow
-  alias FerricStore.Flow.PolicySnapshot
+  alias FerricStore.Flow.{PolicySnapshot, ValueCommands}
   alias FerricStore.Protocol
   alias FerricStore.Test.ClientRuntime
 
@@ -1888,7 +1888,10 @@ defmodule FerricStore.FlowTest do
     assert opcode == Protocol.opcode(:flow_value_mget)
 
     assert {:ok, expected_body} =
-             Protocol.compact_flow_value_mget_payload(%{"refs" => ["ref-1", "ref-2"]})
+             Protocol.compact_flow_value_mget_payload(%{
+               "refs" => ["ref-1", "ref-2"],
+               "max_bytes" => ValueCommands.whole()
+             })
 
     assert IO.iodata_to_binary(compact_body) == expected_body
   end

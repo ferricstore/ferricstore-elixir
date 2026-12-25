@@ -7,12 +7,47 @@ defmodule FerricStore.Workflow.Outcome do
   import Kernel, except: [apply: 3]
 
   alias FerricStore.{FailureFormatter, Types, Workflow}
+  alias FerricStore.Flow.{CodecError, WorkerLog}
+
+  @tokens [:lease_token, :fencing_token, :partition_key]
 
   @spec apply(Workflow.t(), map(), term()) :: term()
-  def apply(workflow, job, :complete),
+  def apply(workflow, job, outcome) do
+    answer = settle(workflow, job, outcome)
+
+    answer =
+      case CodecError.unstorable(answer) do
+        nil -> answer
+        unstorable -> settle(workflow, job, storable(outcome, unstorable))
+      end
+
+    WorkerLog.settled(answer, Types.get(job, :id))
+  end
+
+  @spec fail(Workflow.t(), map(), term()) :: term()
+  def fail(workflow, job, reason), do: apply(workflow, job, {:fail, reason})
+
+  # A handler that asks for another try gets it, whatever its reason looks like.
+  defp storable({:retry, opts}, unstorable) do
+    case Keyword.fetch(opts, :error) do
+      {:ok, reason} when not is_binary(reason) ->
+        {:retry, Keyword.put(opts, :error, FailureFormatter.inspect_term(reason))}
+
+      _text_or_none ->
+        failure(unstorable, opts)
+    end
+  end
+
+  defp storable({:release, opts}, unstorable), do: failure(unstorable, opts)
+  defp storable({_kind, _value, opts}, unstorable), do: failure(unstorable, opts)
+  defp storable(_no_options, unstorable), do: {:fail, unstorable}
+
+  defp failure(unstorable, opts), do: {:fail, unstorable, Keyword.take(opts, @tokens)}
+
+  defp settle(workflow, job, :complete),
     do: Workflow.complete(workflow, Types.get(job, :id), lease_opts(job))
 
-  def apply(workflow, job, {:complete, result}),
+  defp settle(workflow, job, {:complete, result}),
     do:
       Workflow.complete(
         workflow,
@@ -20,17 +55,17 @@ defmodule FerricStore.Workflow.Outcome do
         Keyword.put(lease_opts(job), :result, result)
       )
 
-  def apply(workflow, job, {:complete, result, opts} = outcome) do
+  defp settle(workflow, job, {:complete, result, opts} = outcome) do
     with_keyword_opts(workflow, job, outcome, opts, fn opts ->
       merged = lease_opts(job) |> Keyword.merge(opts) |> Keyword.put(:result, result)
       Workflow.complete(workflow, Types.get(job, :id), merged)
     end)
   end
 
-  def apply(workflow, job, {:transition, to_state}),
-    do: apply(workflow, job, {:transition, to_state, []})
+  defp settle(workflow, job, {:transition, to_state}),
+    do: settle(workflow, job, {:transition, to_state, []})
 
-  def apply(workflow, job, {:transition, to_state, opts} = outcome) do
+  defp settle(workflow, job, {:transition, to_state, opts} = outcome) do
     with_keyword_opts(workflow, job, outcome, opts, fn opts ->
       from_state = Types.get(job, :state) || "running"
 
@@ -44,51 +79,47 @@ defmodule FerricStore.Workflow.Outcome do
     end)
   end
 
-  def apply(workflow, job, {:advance, to_state}),
+  defp settle(workflow, job, {:advance, to_state}),
     do: Workflow.advance(workflow, job, to_state: to_state)
 
-  def apply(workflow, job, {:advance, to_state, opts} = outcome) do
+  defp settle(workflow, job, {:advance, to_state, opts} = outcome) do
     with_keyword_opts(workflow, job, outcome, opts, fn opts ->
       Workflow.advance(workflow, job, Keyword.put(opts, :to_state, to_state))
     end)
   end
 
-  def apply(workflow, job, {:retry, opts} = outcome) do
+  defp settle(workflow, job, {:retry, opts} = outcome) do
     with_keyword_opts(workflow, job, outcome, opts, fn opts ->
       Workflow.retry(workflow, Types.get(job, :id), Keyword.merge(lease_opts(job), opts))
     end)
   end
 
-  def apply(workflow, job, {:release, opts} = outcome) do
+  defp settle(workflow, job, {:release, opts} = outcome) do
     with_keyword_opts(workflow, job, outcome, opts, fn opts ->
       Workflow.release(workflow, Types.get(job, :id), Keyword.merge(lease_opts(job), opts))
     end)
   end
 
-  def apply(workflow, job, {:fail, reason}), do: fail(workflow, job, reason)
+  defp settle(workflow, job, {:fail, reason}), do: settle(workflow, job, {:fail, reason, []})
 
-  def apply(workflow, job, {:fail, reason, opts} = outcome) do
+  defp settle(workflow, job, {:fail, reason, opts} = outcome) do
     with_keyword_opts(workflow, job, outcome, opts, fn opts ->
       merged =
-        lease_opts(job) |> Keyword.merge(opts) |> Keyword.put(:error, to_error_string(reason))
+        lease_opts(job)
+        |> Keyword.merge(opts)
+        |> Keyword.put(:error, FailureFormatter.reason(reason))
 
       Workflow.fail(workflow, Types.get(job, :id), merged)
     end)
   end
 
-  def apply(workflow, job, {:wait_for_children, children, opts} = outcome) do
+  defp settle(workflow, job, {:wait_for_children, children, opts} = outcome) do
     with_keyword_opts(workflow, job, outcome, opts, fn opts ->
       Workflow.wait_for_children(workflow, job, children, opts)
     end)
   end
 
-  def apply(workflow, job, other), do: invalid_outcome(workflow, job, other)
-
-  @spec fail(Workflow.t(), map(), term()) :: term()
-  def fail(workflow, job, reason) do
-    opts = Keyword.put(lease_opts(job), :error, to_error_string(reason))
-    Workflow.fail(workflow, Types.get(job, :id), opts)
-  end
+  defp settle(workflow, job, other), do: invalid_outcome(workflow, job, other)
 
   defp with_keyword_opts(workflow, job, outcome, opts, fun) do
     if Keyword.keyword?(opts),
@@ -97,7 +128,7 @@ defmodule FerricStore.Workflow.Outcome do
   end
 
   defp invalid_outcome(workflow, job, other),
-    do: fail(workflow, job, "invalid workflow handler outcome: #{inspect(other)}")
+    do: settle(workflow, job, {:fail, "invalid workflow handler outcome: #{inspect(other)}"})
 
   defp lease_opts(job) do
     [
@@ -107,7 +138,4 @@ defmodule FerricStore.Workflow.Outcome do
     ]
     |> Enum.reject(fn {_k, v} -> is_nil(v) end)
   end
-
-  defp to_error_string(reason) when is_binary(reason), do: reason
-  defp to_error_string(reason), do: FailureFormatter.inspect_term(reason)
 end

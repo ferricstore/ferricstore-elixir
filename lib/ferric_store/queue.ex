@@ -48,7 +48,8 @@ defmodule FerricStore.Queue do
 
   alias FerricStore.FailureFormatter
   alias FerricStore.Flow
-  alias FerricStore.Flow.ConsumerConfig
+  alias FerricStore.Flow.{CodecError, ConsumerConfig}
+  alias FerricStore.Flow.LeaseKeeper
   alias FerricStore.Flow.Options
   alias FerricStore.Queue.{BatchRunner, WorkerJobs}
   alias FerricStore.Result
@@ -80,8 +81,9 @@ defmodule FerricStore.Queue do
 
     * `:worker` - a name for this worker, `"elixir-worker"` unless given. It shows up
       as the owner of a job, so put the machine into it.
-    * `:lease_ms` - how long a claim holds a job, `30_000` unless given. Take longer
-      than a whole batch takes, since nothing extends a lease while a handler runs.
+    * `:lease_ms` - how long a claim holds a job, `30_000` unless given. Workers and
+      `run_once/3` extend it while they work, so it says how soon others take over from
+      one that died. A job from `claim/2` you must finish in that time.
     * `:codec` - see `FerricStore.Codec`. `FerricStore.Codec.Raw`, which takes
       binaries, unless given. Producers and workers need the same one.
     * `:state` - the state that jobs wait in, `"queued"` unless given.
@@ -368,16 +370,18 @@ defmodule FerricStore.Queue do
   > #### The codec must be able to store the result {: .warning}
   >
   > `FerricStore.Codec.Raw`, the default, takes text, numbers and atoms. A handler that
-  > returns `{:ok, "sent"}` or a map does its work, but the job is not completed: the
-  > list has `{:error, error}` with `:flow_codec_encode_failed`, and the job runs again
-  > when its lease ends. Return `:ok` or a binary, or use another codec. The same goes
-  > for the reason in `{:error, reason}`.
+  > returns `{:ok, "sent"}` or a map does its work, but the job **fails**, with
+  > `what the handler returned cannot be stored` as its error. Return `:ok` or a binary, or
+  > use another codec. A reason in `{:error, reason}` that the codec does not take is
+  > stored as `inspect/1` prints it.
 
   ## Options
 
     * `:limit` - how many jobs to claim, `1` unless given.
     * `:max_concurrency` - how many handlers run at the same time, 1 to 256. As many as
       the machine has schedulers unless given.
+    * `:lease_renewal` - `false` lets the leases end `:lease_ms` after the claim. Unless
+      given they are extended until the handlers are done.
     * all others are those of `claim/2`.
 
   Returns a list with the answer for each job, `"OK"` or `{:error, error}`, and `[]` when
@@ -395,7 +399,11 @@ defmodule FerricStore.Queue do
   """
   def run_once(%__MODULE__{} = queue, handler, opts \\ []) when is_function(handler, 1) do
     max_concurrency = BatchRunner.max_concurrency!(opts)
-    claim_opts = opts |> Keyword.delete(:max_concurrency) |> Keyword.put_new(:limit, 1)
+
+    claim_opts =
+      opts |> Keyword.drop([:max_concurrency, :lease_renewal]) |> Keyword.put_new(:limit, 1)
+
+    lease_ms = LeaseKeeper.lease_ms(opts, claim_opts, queue.lease_ms)
 
     case claim(queue, claim_opts) do
       {:error, _reason} = error ->
@@ -408,7 +416,8 @@ defmodule FerricStore.Queue do
           jobs,
           &settle_job(queue, &1, handler, terminal_opts),
           &settle_task_exit(queue, &1, &2, terminal_opts),
-          max_concurrency
+          max_concurrency,
+          {queue.client, lease_ms}
         )
 
       other ->
@@ -418,18 +427,31 @@ defmodule FerricStore.Queue do
 
   defp settle_job(queue, job, handler, terminal_opts) do
     case invoke_handler(handler, job) do
-      {:handler_error, reason} ->
-        fail(queue, job, Keyword.put(terminal_opts, :error, reason))
-
-      {:ok, {:error, reason}} ->
-        fail(queue, job, Keyword.put(terminal_opts, :error, reason))
-
-      {:ok, result} ->
-        case WorkerJobs.release_opts(result) do
-          {:ok, opts} -> release(queue, job, Keyword.merge(terminal_opts, opts))
-          :error -> complete(queue, job, Keyword.put(terminal_opts, :result, result))
-        end
+      {:handler_error, reason} -> fail_with(queue, job, reason, terminal_opts)
+      {:ok, {:error, reason}} -> fail_with(queue, job, reason, terminal_opts)
+      {:ok, result} -> settle_result(queue, job, result, terminal_opts)
     end
+  end
+
+  defp settle_result(queue, job, result, terminal_opts) do
+    answer =
+      case WorkerJobs.release_opts(result) do
+        {:ok, opts} -> release(queue, job, Keyword.merge(terminal_opts, opts))
+        :error -> complete(queue, job, Keyword.put(terminal_opts, :result, result))
+      end
+
+    case CodecError.unstorable(answer) do
+      nil -> answer
+      unstorable -> fail_with(queue, job, unstorable, terminal_opts)
+    end
+  end
+
+  defp fail_with(queue, job, reason, terminal_opts) do
+    answer = fail(queue, job, Keyword.put(terminal_opts, :error, reason))
+
+    if CodecError.unstorable(answer) && not is_binary(reason),
+      do: fail_with(queue, job, FailureFormatter.inspect_term(reason), terminal_opts),
+      else: answer
   end
 
   defp invoke_handler(handler, job) do

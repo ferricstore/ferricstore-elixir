@@ -79,16 +79,16 @@ defmodule FerricStore.Flow do
     * `:partition_key` - the partition that the Flow was made with. Leave it out for
       a Flow made without one. A Flow in a named partition is not found without it.
     * `:now_ms` - for tests: the time that a write counts as, in milliseconds since
-      1970. The clock of this machine unless given. FerricStore writes it into the Flow,
+      1970. The clock of the server unless given. FerricStore writes it into the Flow,
       ferricstore2 takes its own clock.
 
   ## Whose clock
 
   Whether a Flow is due, and whether a lease has ended, is decided by the clock of the
-  server. But `create/3`, `create_many/3` and `transition/3` send the time of *this*
-  machine as the time from which the Flow is due, unless you give a `:run_at_ms`. If this
-  clock is a minute ahead of the server's, a new Flow is claimed a minute late. So keep the
-  clocks of your machines in step.
+  server. A time that you give, such as `:run_at_ms`, comes from *this* machine. So do the
+  times of `create_many/3` and `complete_many/3`: if this clock is a minute ahead of the
+  server's, those new Flows are claimed a minute late. So keep the clocks of your
+  machines in step.
 
   ## Changes that a write can make
 
@@ -541,8 +541,9 @@ defmodule FerricStore.Flow do
     * `:codec` - as everywhere; with `FerricStore.Codec.Raw`, the default, the
       function must return a binary.
     * `:lease_ms` - hold the Flow this many milliseconds, `30_000` unless given. It
-      counts anew before the function runs and after its result is stored, so give
-      more than the function takes: nothing extends the lease while it runs.
+      counts anew before the function runs and after its result is stored. In a
+      handler the worker extends it. Elsewhere nothing does while the function runs,
+      so give more than it takes.
     * `:now_ms`, `:timeout`, `:call_timeout` - see
       [Options that every function takes](#module-options-that-every-function-takes).
 
@@ -550,10 +551,6 @@ defmodule FerricStore.Flow do
   result. An answer that got lost gives
   `{:error, %FerricStore.Flow.DurableMutationOutcomeUnknownError{}}`, as in
   `advance/3`.
-
-  On ferricstore2 keep the result under 64 KiB. A larger one is stored, but reading
-  it back for a replay raises. Store large output elsewhere, for example with
-  `value_put/3`, and return its reference.
 
   ## Examples
 
@@ -954,10 +951,9 @@ defmodule FerricStore.Flow do
       the work usually does. `FerricStore.SDK.Flow.extend_lease/3` adds time.
     * `:limit` - at most this many, 1 to 10,000, `1` unless given.
     * `:block_ms` - when there is nothing, wait up to this many milliseconds for
-      something. It returns as soon as there is. The wait for the answer grows with
-      it unless you give a `:timeout`. Do not give `0`: the server takes that as
-      "without end", and the call returns `:timeout`. Other calls of the same client can be held up
-      behind a claim that waits, so make it from a client of its own.
+      something. It returns as soon as there is. The call may take that much longer than
+      others, unless you give a `:timeout`. It holds up no other call of the client.
+      `0` is the same as leaving it out.
 
   ## What to return
 
@@ -1337,23 +1333,26 @@ defmodule FerricStore.Flow do
       of, for `FerricStore.SDK.Flow.stats/3`, `FerricStore.SDK.Flow.attributes/3` and
       `FerricStore.SDK.Flow.attribute_values/3`. `search/2` and `query/4` do not need it.
     * `:indexed_state_meta` - one name of a fact of the states, for the same.
-    * `:states` - rules for single states: a map of state to a keyword list or map
-      with `:mode`, `:retry` and `:retention`. `mode: :fifo` works on one Flow at a
-      time in each partition, oldest first; such Flows need a partition and take no
-      priority. `:retention` has `:ttl_ms` (how long to keep a Flow after it ends)
-      and `:history_max_events`.
-    * `:retention` - the same for the whole type. Both servers refuse it here at
-      present (`unknown flow option retention`): give it for a state, or give each
-      Flow a `:retention_ttl_ms`.
+    * `:states` - rules for single states: a map of state to a keyword list or map with
+      * `:mode` - `:parallel` (the default), or `:fifo`: one Flow at a time in each
+        partition, oldest first. Such Flows need a partition and take no priority.
+      * `:max_running` - no more than so many Flows of this state are claimed at the same
+        time, on all machines together. `nil` takes the limit away. The workers of the
+        SDK then wait; `claim_due/3` returns an error with the code
+        `"GOVERNANCE_LIMIT_EXCEEDED"` when there is no room. See
+        [Limits](governance.md#limit-how-many-flows-run).
+      * `:retry` - as for the whole type.
+      * `:retention` - as for the whole type.
+      * `:governance` - the limits in the form of the server, instead of `:max_running`.
+    * `:retention` - how long Flows are kept: `:ttl_ms` after a Flow ends, and
+      `:history_max_events`. It cannot be in one call with `:max_running` or
+      `:governance` of a state: no server takes them together.
     * `:replace` - `true` puts everything that you do not name back to its default.
     * `:expected_generation` - change the policy only if its `generation` is still
       this, so that two deploys cannot overwrite each other. `0` means only if there
       is none yet. The SDK never repeats such a call by itself.
     * `:timeout`, `:call_timeout`, `:lane_id` - see
       [Options that every function takes](#module-options-that-every-function-takes).
-
-  To cap how many Flows of a type run at once, see `FerricStore.SDK.Flow.request/4`;
-  this function does not take `:governance`.
 
   Returns the new policy as a `FerricStore.Flow.PolicySnapshot`. When
   `:expected_generation` is old, it returns
@@ -1377,6 +1376,12 @@ defmodule FerricStore.Flow do
 
       # One message at a time in each conversation.
       FerricStore.Flow.policy_set(client, "message", states: %{"queued" => [mode: :fifo]})
+
+      # Never render more than two videos at once, on all machines together.
+      FerricStore.Flow.policy_set(client, "render", states: %{"queued" => [max_running: 2]})
+
+      # Keep what is done for a day only.
+      FerricStore.Flow.policy_set(client, "ping", retention: [ttl_ms: 86_400_000])
   """
   @spec policy_set(pid(), binary(), keyword()) ::
           FerricStore.Flow.PolicySnapshot.t()
@@ -1457,10 +1462,9 @@ defmodule FerricStore.Flow do
 
   ## Options
 
-    * `:max_bytes` - the largest value to read, `65_536` unless given. **One value
-      that is larger makes the whole call an error** with
-      `:expected_binary_or_nil` in it, so give enough; `get/3` tells the
-      `"payload_size"`.
+    * `:max_bytes` - the largest value to read. Every value comes whole unless given.
+      With it, one that is larger makes the whole call an error:
+      `{:flow_value_too_large, %{ref: ref, size: bytes}}`.
     * `:value_max_bytes`, `:payload_max_bytes` - older names of the same limit.
     * `:codec`, `:timeout`, `:call_timeout`, `:lane_id` - see
       [Options that every function takes](#module-options-that-every-function-takes).
@@ -1474,7 +1478,7 @@ defmodule FerricStore.Flow do
       flow = FerricStore.Flow.get(client, "report-1", payload: true)
 
       [_report] =
-        FerricStore.Flow.value_mget(client, [flow["result_ref"]], max_bytes: flow["result_size"])
+        FerricStore.Flow.value_mget(client, [flow["result_ref"]], timeout: 30_000)
   """
   def value_mget(client, refs, opts \\ []), do: ValueCommands.mget(client, refs, opts)
 
