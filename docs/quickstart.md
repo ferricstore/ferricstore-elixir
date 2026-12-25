@@ -9,7 +9,7 @@ inside your application.
 ```elixir
 def deps do
   [
-    {:ferricstore_sdk, "~> 0.21.0"}
+    {:ferricstore_sdk, "~> 0.22.0"}
   ]
 end
 ```
@@ -31,7 +31,7 @@ There are two servers. Both keep Flows, the units of work that this page is abou
 [releases](https://github.com/ferricstore/ferricstore2/releases), and say where it is:
 
 ```bash
-VERSION=0.2.13 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+VERSION=0.2.14 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
 curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
 export FERRICSTORE_BINARY=$PWD/ferricstore2-v$VERSION-$PLATFORM/ferricstore2
 ```
