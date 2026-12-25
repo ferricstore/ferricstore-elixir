@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fixed `FerricStore.Workflow.Worker`, which ran the handler of the wrong state after a crash.
+  A claim for one state also brings Flows whose lease ran out in another one, and the worker ran
+  the handler of the state it had asked for: an order whose worker died in `"charge"` could be
+  shipped without a charge. It now runs the handler of the state the Flow is in, and puts the
+  Flow back when it has none for it. So a state that `step/3` or `advance/3` moves to needs a
+  handler.
 - Documentation: every public module, function, type, callback and struct field has a
   description, and every function and module an example. New guides for concepts, queues,
   retries, children, signals, schedules, limits and approvals, push subscriptions, queries,

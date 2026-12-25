@@ -924,8 +924,9 @@ defmodule FerricStore.Flow do
 
   ## Which Flows
 
-    * `:state` - only Flows in this state. `:any`, or leaving it out, means every
-      state.
+    * `:state` - only Flows that wait in this state. `:any`, or leaving it out, means
+      every state. Flows whose lease ran out come from any state all the same: look at
+      `"run_state"` before you work on one, or give `reclaim_expired: false`.
     * `:states` - a list of states, up to 64.
     * `:partition_key` - only this partition; `:any` for all of them. Unless given,
       only Flows that were made **without** a partition. `:auto` says the same,

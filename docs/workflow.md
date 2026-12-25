@@ -59,6 +59,11 @@ step that needs no retries, a [queue](queues.md) is less to write.
 A state without a handler is left alone. That is how a Flow waits for something, or for a
 worker of another program.
 
+When a worker dies, its Flow comes to the next worker of the workflow that claims, whatever
+state the Flow is in. That worker runs the handler of **that** state. Without one it puts the
+Flow back, and a worker that has the handler takes over: an order that was left in `"paid"`
+never goes to the handler of `"packed"`.
+
 ## Three ways to the next state
 
 | | Holds on to the Flow | Stores a result | For |
@@ -127,7 +132,9 @@ workflow = FerricStore.Workflow.new(client, "payment", initial_state: "created")
 
 `step/3` runs the function, stores what it returned together with the move to the next
 state, and gives you both. If the worker dies later on, the next one claims the Flow, calls
-the same step, and gets the stored result back without running the function.
+the same step, and gets the stored result back without running the function. It claims the
+Flow from the state that was reached, so a `FerricStore.Workflow.Worker` needs a handler for
+`"charged"` too.
 
   * **The step name is a stable replay identity.** The stored result is found by it. Keep it
     the same in every release, and use it once in a Flow. When the step begins to do something

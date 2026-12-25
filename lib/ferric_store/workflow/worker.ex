@@ -21,6 +21,10 @@ defmodule FerricStore.Workflow.Worker do
   States without a function are left alone. That is how a Flow waits for a signal, for its
   children, or for a worker somewhere else.
 
+  When a worker dies, any worker of the workflow may be given its Flow once the lease ends,
+  whatever state it is in. This worker runs the function of **that** state. Without one it
+  puts the Flow back, for a worker that has it.
+
   ## What a handler returns
 
   The handler gets the job, a map with text keys such as `"id"`, `"payload"`, `"run_state"`
@@ -88,7 +92,7 @@ defmodule FerricStore.Workflow.Worker do
 
   use GenServer
 
-  alias FerricStore.{FailureFormatter, Workflow}
+  alias FerricStore.{FailureFormatter, Types, Workflow}
   alias FerricStore.Flow.ClaimPreference
   alias FerricStore.Queue.{WorkerBatch, WorkerDrain}
   alias FerricStore.Workflow.Outcome
@@ -246,7 +250,10 @@ defmodule FerricStore.Workflow.Worker do
 
   defp poll_state(state, flow_state) do
     claim_opts =
-      state.claim_opts |> Keyword.put_new(:limit, state.batch_size) |> ClaimPreference.ask()
+      state.claim_opts
+      |> Keyword.put_new(:limit, state.batch_size)
+      |> Keyword.put(:include_state, true)
+      |> ClaimPreference.ask()
 
     case Workflow.claim(state.workflow, flow_state, claim_opts) do
       jobs when is_list(jobs) and jobs != [] ->
@@ -263,18 +270,31 @@ defmodule FerricStore.Workflow.Worker do
   end
 
   defp plan(%{workflow: workflow} = state, flow_state) do
-    handler = Map.fetch!(state.handlers, flow_state)
-
     %{
       client: workflow.client,
       concurrency: state.concurrency,
       supervisor: state.task_supervisor,
-      handle: &invoke_handler(handler, &1),
+      handle: &handle(state.handlers, flow_state, &1),
       settle: &Outcome.apply(workflow, &1, &2),
       exit: &Outcome.fail(workflow, &1, "handler exit: #{inspect(&2)}"),
       take_back: fn -> [] end
     }
   end
+
+  # A claim for one state also brings Flows whose lease ran out in any other, so the
+  # state that the Flow is in decides. Without a handler here it goes back there. That
+  # is a transition, as servers before ferricstore2 0.2.11 cannot release.
+  defp handle(handlers, asked, job) do
+    state = own_state(Types.get(job, :run_state), asked)
+
+    case handlers do
+      %{^state => handler} -> invoke_handler(handler, job)
+      _other_worker -> {:transition, state}
+    end
+  end
+
+  defp own_state(state, asked) when state in [nil, ""] or asked == "running", do: asked
+  defp own_state(state, _asked), do: state
 
   defp invoke_handler(handler, job) do
     handler.(job)
