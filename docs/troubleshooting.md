@@ -86,8 +86,8 @@ In the order in which to look:
    `:claim_opts`.
 2. **The type and the state.** `FerricStore.Queue.new(client, "email")` makes and takes jobs of the type `"email"` in the state `"queued"`, and nothing
    else. A letter more or less is another queue.
-3. **The time.** `"next_run_at_ms"` of the Flow lies ahead: a retry waits, or it was made with `:run_at_ms`. New Flows are due from the time of the machine that
-   made them. If its clock is ahead of the server's by a minute, its jobs wait a minute.
+3. **The time.** `"next_run_at_ms"` of the Flow lies ahead: a retry waits, or it was made with `:run_at_ms`, or with `create_many/3` on a machine whose clock is
+   ahead of the server's.
 4. **Somebody has it.** The state is `"running"`. If that worker died, the lease must end first.
 5. **Order.** In a `:fifo` state one Flow at a time runs in each partition. The first one may be waiting for a retry, and holds up those behind it.
 6. **A limit** on how many may run at once; see [Limits](governance.md).
@@ -106,11 +106,6 @@ This shows all of it for one Flow:
 
 It was made with a `:partition_key`. Give the same one. Or it ended more than 7 days ago and its retention is over.
 
-### Calls take seconds now and then
-
-A worker on the same client waits at the server with `:block_ms`, and the call is held up behind it. Give the worker
-[a client of its own](queues.md#wait-for-work-without-asking-again-and-again).
-
 ### Work starts late
 
 An idle worker asks every 50 milliseconds. Slower than that is: a server far away, too few workers, or a `:batch_size` that is much larger than the
@@ -122,15 +117,16 @@ An idle worker asks every 50 milliseconds. Slower than that is: a server far awa
 
 The lease ended before you answered, and the Flow is somebody else's now, or it was cancelled. Stop, and do not repeat the work.
 
-If it happens often, the lease is too short. The leases of a whole batch begin with the claim, so the last job of 16 may have waited for the 15 before it:
-make the lease longer or the batch smaller; see [Size the lease](queues.md#size-the-lease).
+A worker of the SDK extends its leases, so there it means that it could not reach the server for the time of a lease, or that `lease_renewal: false` is set. The
+log says `lost the lease`. In a loop of your own the lease is too short: the leases of a whole batch begin with the claim; see
+[Size the lease](queues.md#size-the-lease).
 
 If it happens at once, you used the tokens of an earlier claim. Every claim, and every `step`, gives new ones.
 
-### A handler runs again and again, and the job never ends
+### `what the handler returned cannot be stored`
 
-The handler works, but the answer cannot be sent, and the lease ends each time. Usually the result is not something that the codec can write:
-`FerricStore.Codec.Raw` takes no maps and tuples. Return text, or choose the JSON codec. Look at the log of the worker.
+The handler did its work, but its result is not something that the codec can write, so the Flow failed: `FerricStore.Codec.Raw` takes no maps and tuples. Return
+text, or choose the JSON codec; see [Codecs](data.md#codecs).
 
 ### A job failed, though a retry would have helped
 
@@ -180,8 +176,8 @@ is nearly full. Wait and try again; see [When the server is busy](production.md#
 
 ### `:timeout` and `{:transport_failed, :closed}`
 
-No answer in time, or the connection broke before it came. The write may have happened; see [what is safe to repeat](retries.md#errors-that-a-call-returns). If only claims time out,
-they have a `:timeout` that is shorter than their `:block_ms`. Leave it out, and it is long enough.
+No answer in time, or the connection broke before it came. The write may have happened; see [what is safe to repeat](retries.md#errors-that-a-call-returns). A claim with
+`:block_ms` gets that time on top of its `:timeout`.
 
 ## Queries
 

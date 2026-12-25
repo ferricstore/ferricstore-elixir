@@ -81,6 +81,63 @@ defmodule FerricStore.Flow.BigPayloadsIntegrationTest do
            ]
   end
 
+  test "values are read whole unless the caller sets a limit", %{client: client} do
+    value = big("value")
+    %{"ref" => ref} = Flow.value_put(client, value, partition_key: "ex-big")
+
+    assert Flow.value_mget(client, [ref]) == [value]
+
+    assert {:error, %FerricStore.Error{raw: {:flow_value_too_large, %{ref: ^ref, size: size}}}} =
+             Flow.value_mget(client, [ref], max_bytes: 1_000)
+
+    assert size == byte_size(value)
+  end
+
+  test "a step is not done again, however large its result", %{client: client, suffix: suffix} do
+    workflow = Workflow.new(client, "ex-big-step-" <> suffix, worker: "ex-big-step")
+    result = big("result")
+    Workflow.start(workflow, "doc-" <> suffix)
+    [job] = Workflow.claim(workflow, "queued")
+    step = [name: "draw", to_state: "drawn"]
+
+    assert {next, ^result} = Workflow.step(workflow, job, [{:run, fn -> result end} | step])
+
+    # A crash after the step: the next worker starts it anew.
+    again = [{:run, fn -> flunk("done twice") end} | step]
+    assert {_next, ^result} = Workflow.step(workflow, next, again)
+  end
+
+  test "a parent reads the large results of its children", %{client: client, suffix: suffix} do
+    workflow = Workflow.new(client, "ex-big-parent-" <> suffix, worker: "ex-big-parent")
+    parcels = Workflow.new(client, "ex-big-child-" <> suffix, worker: "ex-big-child")
+    Workflow.start(workflow, "parent-" <> suffix)
+    [job] = Workflow.claim(workflow, "queued")
+
+    assert "OK" =
+             Workflow.wait_for_children(
+               workflow,
+               job,
+               [%{id: "child-" <> suffix, type: "ex-big-child-" <> suffix}],
+               wait_state: "waiting",
+               success: "ready",
+               failure: "failed-children"
+             )
+
+    [child] = Workflow.claim(parcels, "queued", partition_key: :any)
+
+    assert "OK" =
+             Workflow.complete(parcels, child["id"],
+               partition_key: child["partition_key"],
+               lease_token: child["lease_token"],
+               fencing_token: child["fencing_token"],
+               result: big("child")
+             )
+
+    group = Workflow.child_results(workflow, "parent-" <> suffix)
+    assert [%{status: "completed", result: result}] = group.children
+    assert result == big("child")
+  end
+
   defp collect(seen, count) when map_size(seen) >= count, do: seen
 
   defp collect(seen, count) do

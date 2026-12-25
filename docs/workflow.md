@@ -52,8 +52,8 @@ step that needs no retries, a [queue](queues.md) is less to write.
 > #### Return text, or choose a codec {: .warning}
 >
 > A result is stored as bytes. Unless you choose a codec that takes text and numbers only:
-> with `{:complete, %{total: 3}}` the work is done, but the Flow is not completed, and it
-> runs again when its lease ends. `FerricStore.Workflow.new(client, "order", codec:
+> with `{:complete, %{total: 3}}` the work is done, but the Flow **fails**, and its error says
+> that the result cannot be stored. `FerricStore.Workflow.new(client, "order", codec:
 > FerricStore.Codec.JSON)` takes maps. See [Codecs](data.md#codecs).
 
 A state without a handler is left alone. That is how a Flow waits for something, or for a
@@ -214,9 +214,10 @@ handlers = %{
 Leases, and whether a Flow is due, go by authoritative server time. Omit `now_ms` in production:
 it is there for tests.
 
-`run_at_ms` is a time that *you* choose, and where you give none, a new Flow and a transition carry
-the time of your machine. If that client wall clock is a minute ahead of the server's, work starts a
-minute late. So keep the clocks of your machines in step.
+`run_at_ms` is a time that *you* choose, by the client wall clock of your machine. Where you give none, the
+server decides when a Flow is due. The batch calls are the exception: `create_many/3`, `complete_many/3` and
+`complete_and_claim/4` send the time of your machine. If it is a minute ahead of the server's, work that they
+make starts a minute late.
 
 ## Rules for the whole workflow
 

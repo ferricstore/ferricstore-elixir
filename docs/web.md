@@ -134,10 +134,10 @@ defmodule MyApp.Workers do
 end
 ```
 
-This worker shares the client of the web application, so it asks for work every 50 milliseconds and does not wait at the server.
-To let it wait, give it a client of its own; see [Queues](queues.md#wait-for-work-without-asking-again-and-again).
+This worker shares the client of the web application, and asks for work every 50 milliseconds. To let it wait at the server in
+place of that, add `claim_opts: [block_ms: 5_000]`; see [Queues](queues.md#wait-for-work-without-asking-again-and-again).
 
-Drain it before a deploy; see [Production](production.md#stop-without-losing-time).
+When the application stops, it finishes what runs and hands back the rest; see [Production](production.md#stop-without-losing-time).
 
 ## Serverless
 

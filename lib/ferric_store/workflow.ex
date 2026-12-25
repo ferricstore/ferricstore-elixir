@@ -98,8 +98,10 @@ defmodule FerricStore.Workflow do
     * `:initial_state` - the state that `start/3` begins in, `"queued"` unless given.
     * `:worker` - a name for this worker, `"elixir-workflow"` unless given. It shows up as
       the owner of a Flow, so put the machine into it.
-    * `:lease_ms` - how long a claim holds a Flow, `30_000` unless given. Take longer than
-      the longest step; only `step/3` and `advance/3` extend it.
+    * `:lease_ms` - how long a claim holds a Flow, `30_000` unless given. A worker extends
+      it while it works, so it says how soon others take over from one that died. In a loop
+      of your own take longer than the longest step; only `step/3` and `advance/3` extend
+      it there.
     * `:codec` - see `FerricStore.Codec`. `FerricStore.Codec.Raw`, which takes binaries,
       unless given. Every program that works on these Flows needs the same one.
 

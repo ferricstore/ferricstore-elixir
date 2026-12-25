@@ -23,9 +23,6 @@ queue = FerricStore.Queue.new(client, "thumbnail", lease_ms: 60_000)
   )
 ```
 
-In an application that also makes jobs, give the worker a client of its own; see
-[below](#wait-for-work-without-asking-again-and-again).
-
 Every job goes to one worker at a time. Start as many workers as you like, on as many
 machines as you like; they need not know of each other.
 
@@ -78,7 +75,8 @@ job = [payload: "to order 1004", idempotent: true]
 | returns | It is completed. |
 | returns `{:error, reason}`, raises or crashes | It **fails for good**, with the reason kept. |
 | returns `{:release, opts}` | It goes back with no attempt spent. |
-| takes longer than the lease | Another worker gets it. |
+| returns something that the codec cannot store, in `run_once/3` | It **fails for good**, and the error says so. |
+| never gets to answer, since the machine died | Another worker gets it when the lease ends. |
 
 A queue does not try again by itself. When a mail server is down for a minute you want
 another try, so use a workflow with one state for such work:
@@ -104,23 +102,15 @@ end
 
 ## Size the lease
 
-A worker claims `:batch_size` jobs at once, 16 unless you say otherwise, and runs
-`:concurrency` of them at a time, 1 unless you say otherwise. **The leases of all of them
-start with the claim**, and nothing makes them longer. With these values and a lease of 30
-seconds, a job may take less than two seconds. If jobs take longer, the last ones of the
-batch run out and are done twice.
-
-So the lease must be more than
-
-```text
-batch_size / concurrency * the longest job
-```
-
-For slow work claim one job for each handler, and take a long lease:
+A worker extends the leases of all jobs that it holds, each third of a lease, until they are
+done. So a job may take as long as it takes. The lease only says **how soon others notice that a
+worker died**: 30 seconds unless you say otherwise. Less finds that out sooner, and asks the server
+more often; a lease should outlast a short break of the network.
 
 ```elixir
-videos = FerricStore.Queue.new(client, "video", lease_ms: 600_000)
+videos = FerricStore.Queue.new(client, "video", lease_ms: 60_000)
 
+# An hour for one video is fine.
 {:ok, _worker} =
   FerricStore.Queue.Worker.start_link(
     queue: videos,
@@ -130,9 +120,12 @@ videos = FerricStore.Queue.new(client, "video", lease_ms: 600_000)
   )
 ```
 
-The price of a long lease is that a crash is noticed late: here after ten minutes. To have
-both, take a short lease and extend it while you work, with
-`FerricStore.SDK.Flow.extend_lease/3`. The workers do not do that for you.
+A worker claims `:batch_size` jobs at once, 16 unless you say otherwise, and runs `:concurrency` of
+them at a time, 1 unless you say otherwise. The others wait in the worker, where no other worker can
+take them. So for slow work claim one job for each handler, as above.
+
+A loop of your own, with `FerricStore.Queue.claim/2`, holds its leases itself: finish in time, or call
+`FerricStore.SDK.Flow.extend_lease/3`.
 
 ## Wait for work without asking again and again
 
@@ -141,15 +134,13 @@ otherwise. With `claim_opts: [block_ms: 5_000]` the server holds the question un
 comes, up to five seconds. Work then starts at once, and an idle worker sends a request every
 five seconds in place of twenty a second.
 
-**Then give each worker a client of its own.** Requests of one client share its connections, and
-those that come after a waiting claim can be held up until it ends, here for up to five seconds.
+The worker can share its client with the rest of the application: a waiting claim holds up no other
+call.
 
 ```elixir
-{:ok, own_client} = FerricStore.start_link(url: "ferric://127.0.0.1:6388", client_name: "resizer")
-
 {:ok, _worker} =
   FerricStore.Queue.Worker.start_link(
-    queue: FerricStore.Queue.new(own_client, "resize"),
+    queue: FerricStore.Queue.new(client, "resize"),
     handler: fn job -> MyApp.Images.thumbnail(job["payload"]) end,
     claim_opts: [block_ms: 5_000]
   )

@@ -8,12 +8,45 @@
   shipped without a charge. It now runs the handler of the state the Flow is in, and puts the
   Flow back when it has none for it. So a state that `step/3` or `advance/3` moves to needs a
   handler.
+- Workers extend the lease of every Flow they hold until its handler is done, in queue and workflow
+  workers and in `Queue.run_once/3`. A handler may now take longer than `:lease_ms`, which says only
+  how long the work of a crashed worker waits for another one. `lease_renewal: false` turns it off.
+- A worker that its supervisor stops now finishes the handlers that run, for up to the new
+  `:drain_timeout` (25 seconds), and hands back the jobs that it has not started. It used to be
+  killed in the middle of a batch.
+- A handler that returns something the codec cannot store ends its Flow as `failed` with a clear
+  error. The work used to be done again and again.
+- Workers log what goes wrong, once for each reason: claims that fail, jobs that were not completed
+  and leases that were lost. They used to say nothing.
+- Workers of a type with a running limit ask for fewer Flows when the limit is near, and wait when it
+  is reached. They used to be refused for ever.
+- A workflow worker of several states with `:block_ms` waits for all of them in one claim. Each state
+  used to wait for the others.
+- Commands that wait at the server (`:block_ms`, `BLPOP`, `XREAD` with `BLOCK`, `fetch_or_compute/4`)
+  no longer hold up other calls of the same client, so a worker needs no client of its own any more.
+  They get their waiting time on top of the `:timeout`.
+- **Changed:** the server's clock counts for single commands. The SDK no longer sends the time of this
+  machine unless you set `:now_ms` or `:run_at_ms`, so a wrong clock no longer delays new work.
+  `create_many/3`, `complete_many/3` and `complete_and_claim/4` still send it.
+- `Flow.policy_set/3` takes `:max_running` for a state, the limit on how many Flows run at once, and
+  `:governance` for the server's own form of it. `:retention` for a whole type works; every server used
+  to refuse it. `states: nil` no longer crashes.
+- `Flow.value_mget/3` and `Children.child_results/3` read values over 64 KiB whole from ferricstore2.
+  The call used to end in `:expected_binary_or_nil`. So did the replay of a `step/3` with such a result.
+  With a `:max_bytes` the error now names the value and its size.
+- The JSON and Term codecs write the keys of maps in order. A Flow that another program made again
+  with the same payload could be refused as if it were a different one.
+- The connection of a push subscription or a PubSub session closes when the process that owns it dies.
+- Governance refusals of FerricStore 0.12.26 and older, which name a key twice, can be read: the error
+  has their code.
+- The first request over HTTP/2 waits for its connection until its deadline. It used to fail with
+  `:pool_not_available` after half a second.
 - Documentation: every public module, function, type, callback and struct field has a
   description, and every function and module an example. New guides for concepts, queues,
   retries, children, signals, schedules, limits and approvals, push subscriptions, queries,
   history, key-value stores and an embedded node; the others were rewritten, and the README
   is now a short front page. The tests fail when a public item has no description or an
-  example does not compile, and run the examples against real servers. No code changed.
+  example does not compile, and run the examples against real servers.
 
 ## 0.21.0 - 2026-12-24
 

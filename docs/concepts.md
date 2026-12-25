@@ -122,8 +122,8 @@ longest goes first. `:run_at_ms` says when a Flow is due at the earliest; that i
 send a reminder tomorrow.
 
 Times are in milliseconds since 1970. Whether a Flow is due, and whether a lease has ended,
-is decided by the clock of the server. The time from which a new Flow is due comes from the machine
-that makes it, so keep the clocks of your machines in step.
+is decided by the clock of the server, and so is the time from which a new Flow is due. Only the batch
+calls, such as `create_many/3`, send the time of your machine.
 
 ## Payload, result, values and attributes
 

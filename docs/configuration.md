@@ -124,8 +124,7 @@ repeat. The server learns of the limit too, and does not start on a request whos
 ## Connections and limits
 
 **One client serves the whole application.** Requests of all processes share its connections, and thousands a second fit through.
-There is one reason for a second client: a claim that waits at the server, with `:block_ms`, can hold up others behind it. So
-[a worker that waits](queues.md#wait-for-work-without-asking-again-and-again) gets its own.
+Workers may share it too: a claim that waits at the server, with `:block_ms`, holds up no other request.
 
 | Option | Unless given | Above it |
 | --- | --- | --- |

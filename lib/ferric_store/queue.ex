@@ -81,8 +81,9 @@ defmodule FerricStore.Queue do
 
     * `:worker` - a name for this worker, `"elixir-worker"` unless given. It shows up
       as the owner of a job, so put the machine into it.
-    * `:lease_ms` - how long a claim holds a job, `30_000` unless given. Take longer
-      than a whole batch takes, since nothing extends a lease while a handler runs.
+    * `:lease_ms` - how long a claim holds a job, `30_000` unless given. Workers and
+      `run_once/3` extend it while they work, so it says how soon others take over from
+      one that died. A job from `claim/2` you must finish in that time.
     * `:codec` - see `FerricStore.Codec`. `FerricStore.Codec.Raw`, which takes
       binaries, unless given. Producers and workers need the same one.
     * `:state` - the state that jobs wait in, `"queued"` unless given.
@@ -379,6 +380,8 @@ defmodule FerricStore.Queue do
     * `:limit` - how many jobs to claim, `1` unless given.
     * `:max_concurrency` - how many handlers run at the same time, 1 to 256. As many as
       the machine has schedulers unless given.
+    * `:lease_renewal` - `false` lets the leases end `:lease_ms` after the claim. Unless
+      given they are extended until the handlers are done.
     * all others are those of `claim/2`.
 
   Returns a list with the answer for each job, `"OK"` or `{:error, error}`, and `[]` when

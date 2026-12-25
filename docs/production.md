@@ -26,14 +26,13 @@ emails = FerricStore.Queue.new(client, "email", lease_ms: 60_000)
 
   * The producers and the workers are separate services, or at least separate supervisors.
   * One client for each application, under its supervisor. Not one for each request.
-  * One more for each worker that waits with `:block_ms`; see
-    [why](queues.md#wait-for-work-without-asking-again-and-again).
+    Workers share it.
   * The connection uses `ferrics://` or `https://`, and a user of its own; see
     [Sign in](configuration.md#sign-in).
-  * Every lease is longer than the longest job; see [Size the lease](queues.md#size-the-lease).
+  * The lease says how soon others take over from a worker that died; see [Size the lease](queues.md#size-the-lease).
   * Every handler can run twice; see [Safe to repeat](retries.md#safe-to-repeat).
   * Every type has a retry policy that somebody chose, and a state for what a person must look at.
-  * Workers are drained before a deploy.
+  * The platform gives the workers time to stop: more than their `:drain_timeout`.
   * Somebody is told when work waits too long, or fails.
   * The data directory of the server is backed up, and somebody has restored it once.
 
@@ -53,15 +52,18 @@ understand the payloads that the version before it wrote.
 ## Stop without losing time
 
 A worker that is killed loses no work: its leases end, and others take over. But that takes as long as the
-lease, and the killed handlers have worked for nothing. `drain/2` avoids both, with ferricstore2 0.2.11 or
-newer:
+lease, and the killed handlers have worked for nothing. So a worker that its supervisor stops *drains*:
 
-  * Jobs whose handler has not started go back at once.
-  * Handlers that run may go on until `:timeout`. Then they are stopped and their jobs go back too.
-  * No attempt is spent. The `:reason` is kept in the history.
+  * It claims no more.
+  * Handlers that run may go on for up to `:drain_timeout`, 25 seconds unless given. Then they are stopped.
+  * Jobs whose handler has not started, or was stopped, go back at once with no attempt spent. That needs
+    ferricstore2 0.2.11 or newer; elsewhere they wait for their lease to end.
 
-**A supervisor that stops does not drain.** It kills the handlers. So drain in `prep_stop`, which runs before
-the supervision tree goes down:
+Give the platform's own stop timeout more than that: Kubernetes calls it `terminationGracePeriodSeconds`, and
+waits 30 seconds unless told otherwise. A worker that waits with `:block_ms` may need as much longer.
+
+**A `Supervisor` stops its children one after another.** With several workers whose handlers are slow, tell all of
+them at once in `prep_stop`, which runs before the supervision tree goes down:
 
 ```elixir
 def prep_stop(state) do
@@ -77,9 +79,8 @@ end
 ```
 
 `MyApp.Workers` is the supervisor that holds the `FerricStore.Queue.Worker` and
-`FerricStore.Workflow.Worker` processes. Give the platform's own stop timeout a little more than the 25
-seconds, 45 in this example: Kubernetes calls it `terminationGracePeriodSeconds`, and waits 30 unless told
-otherwise.
+`FerricStore.Workflow.Worker` processes. `drain/2` is also for stopping work without stopping the worker, and its
+`:reason` is kept in the history.
 
 A drained worker stays alive and idle until its supervisor stops it. A Flow that was released more than 100
 times without moving on is treated as a retry from then on; `:max_releases` in its policy changes that.
@@ -152,7 +153,7 @@ def measured(name, handler) do
 end
 ```
 
-Watch the longest handler time against the lease. When jobs come close to it, they will soon be done twice.
+Watch the log for `lost the lease`: a worker could not reach the server for the time of a lease, and its jobs may be done twice.
 
 **What gave up.** Let Flows that ran out of attempts go to a state with a name, such as `"needs_help"`
 (`:exhausted_to`, see [Retries](retries.md)), and look at it every day.
