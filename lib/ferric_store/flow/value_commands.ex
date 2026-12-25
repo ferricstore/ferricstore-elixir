@@ -42,10 +42,8 @@ defmodule FerricStore.Flow.ValueCommands do
 
   defp request_put(client, encoded, opts, context) do
     payload =
-      %{
-        "value" => encoded,
-        "now_ms" => Keyword.get(opts, :now_ms, System.system_time(:millisecond))
-      }
+      %{"value" => encoded}
+      |> put_if_present("now_ms", Keyword.get(opts, :now_ms))
       |> put_if_present("partition_key", Keyword.get(opts, :partition_key))
       |> put_if_present("owner_flow_id", Keyword.get(opts, :owner_flow_id))
       |> put_if_present("name", Keyword.get(opts, :name))

@@ -79,16 +79,16 @@ defmodule FerricStore.Flow do
     * `:partition_key` - the partition that the Flow was made with. Leave it out for
       a Flow made without one. A Flow in a named partition is not found without it.
     * `:now_ms` - for tests: the time that a write counts as, in milliseconds since
-      1970. The clock of this machine unless given. FerricStore writes it into the Flow,
+      1970. The clock of the server unless given. FerricStore writes it into the Flow,
       ferricstore2 takes its own clock.
 
   ## Whose clock
 
   Whether a Flow is due, and whether a lease has ended, is decided by the clock of the
-  server. But `create/3`, `create_many/3` and `transition/3` send the time of *this*
-  machine as the time from which the Flow is due, unless you give a `:run_at_ms`. If this
-  clock is a minute ahead of the server's, a new Flow is claimed a minute late. So keep the
-  clocks of your machines in step.
+  server. A time that you give, such as `:run_at_ms`, comes from *this* machine. So do the
+  times of `create_many/3` and `complete_many/3`: if this clock is a minute ahead of the
+  server's, those new Flows are claimed a minute late. So keep the clocks of your
+  machines in step.
 
   ## Changes that a write can make
 

@@ -8,15 +8,13 @@ defmodule FerricStore.Flow.Payload.Mutation do
 
   def create_payload(id, opts) do
     codec = Keyword.get(opts, :codec, Raw)
-    now = Keyword.get(opts, :now_ms, now_ms())
 
     %{
       "id" => id,
       "type" => Keyword.fetch!(opts, :type),
-      "state" => Keyword.get(opts, :state, "queued"),
-      "now_ms" => now,
-      "run_at_ms" => Keyword.get(opts, :run_at_ms, now)
+      "state" => Keyword.get(opts, :state, "queued")
     }
+    |> put_times(opts)
     |> put_if_present("partition_key", Keyword.get(opts, :partition_key))
     |> put_if_present("payload", encoded_or_nil(codec, Keyword.get(opts, :payload)))
     |> put_if_present("payload_ref", Keyword.get(opts, :payload_ref))
@@ -37,19 +35,17 @@ defmodule FerricStore.Flow.Payload.Mutation do
 
   def transition_payload(id, opts) do
     codec = Keyword.get(opts, :codec, Raw)
-    now = Keyword.get(opts, :now_ms, now_ms())
 
     %{
       "id" => id,
       "from_state" => Keyword.fetch!(opts, :from_state),
       "to_state" => Keyword.fetch!(opts, :to_state),
       "lease_token" => Keyword.fetch!(opts, :lease_token),
-      "fencing_token" => Keyword.fetch!(opts, :fencing_token),
-      "now_ms" => now
+      "fencing_token" => Keyword.fetch!(opts, :fencing_token)
     }
+    |> put_times(opts)
     |> put_if_present("partition_key", Keyword.get(opts, :partition_key))
     |> put_if_present("payload", encoded_or_nil(codec, Keyword.get(opts, :payload)))
-    |> put_if_present("run_at_ms", Keyword.get(opts, :run_at_ms, now))
     |> put_if_present("priority", Keyword.get(opts, :priority))
     |> put_if_present("attributes", stringify_map(Keyword.get(opts, :attributes)))
     |> put_if_present("attributes_merge", stringify_map(Keyword.get(opts, :attributes_merge)))
@@ -69,9 +65,9 @@ defmodule FerricStore.Flow.Payload.Mutation do
     %{
       "id" => id,
       "lease_token" => Keyword.fetch!(opts, :lease_token),
-      "fencing_token" => Keyword.fetch!(opts, :fencing_token),
-      "now_ms" => Keyword.get(opts, :now_ms, now_ms())
+      "fencing_token" => Keyword.fetch!(opts, :fencing_token)
     }
+    |> put_if_present("now_ms", Keyword.get(opts, :now_ms))
     |> put_if_present("partition_key", Keyword.get(opts, :partition_key))
     |> put_if_present("error", encoded_or_nil(codec, Keyword.get(opts, :error)))
     |> put_if_present("payload", encoded_or_nil(codec, Keyword.get(opts, :payload)))
@@ -90,9 +86,9 @@ defmodule FerricStore.Flow.Payload.Mutation do
 
     %{
       "id" => id,
-      "fencing_token" => Keyword.fetch!(opts, :fencing_token),
-      "now_ms" => Keyword.get(opts, :now_ms, now_ms())
+      "fencing_token" => Keyword.fetch!(opts, :fencing_token)
     }
+    |> put_if_present("now_ms", Keyword.get(opts, :now_ms))
     |> put_if_present("lease_token", Keyword.get(opts, :lease_token))
     |> put_if_present("partition_key", Keyword.get(opts, :partition_key))
     |> put_if_present("reason", encoded_or_nil(codec, Keyword.get(opts, :reason)))
@@ -112,9 +108,9 @@ defmodule FerricStore.Flow.Payload.Mutation do
 
     %{
       "id" => id,
-      "signal" => Keyword.fetch!(opts, :signal),
-      "now_ms" => Keyword.get(opts, :now_ms, now_ms())
+      "signal" => Keyword.fetch!(opts, :signal)
     }
+    |> put_if_present("now_ms", Keyword.get(opts, :now_ms))
     |> put_if_present("partition_key", Keyword.get(opts, :partition_key))
     |> put_if_present("idempotency_key", Keyword.get(opts, :idempotency_key))
     |> put_if_present("if_state", Keyword.get(opts, :if_state))
@@ -126,15 +122,25 @@ defmodule FerricStore.Flow.Payload.Mutation do
     |> put_if_present("override_values", Keyword.get(opts, :override_values))
   end
 
+  # The clock of the server decides when a Flow is due, so a time is only sent
+  # when the caller gave one. The present one is then the time to run at, too.
+  defp put_times(payload, opts) do
+    now = Keyword.get(opts, :now_ms)
+
+    payload
+    |> put_if_present("now_ms", now)
+    |> put_if_present("run_at_ms", Keyword.get(opts, :run_at_ms, now))
+  end
+
   defp terminal_payload(id, opts, value_name, value_option) do
     codec = Keyword.get(opts, :codec, Raw)
 
     %{
       "id" => id,
       "lease_token" => Keyword.fetch!(opts, :lease_token),
-      "fencing_token" => Keyword.fetch!(opts, :fencing_token),
-      "now_ms" => Keyword.get(opts, :now_ms, now_ms())
+      "fencing_token" => Keyword.fetch!(opts, :fencing_token)
     }
+    |> put_if_present("now_ms", Keyword.get(opts, :now_ms))
     |> put_if_present("partition_key", Keyword.get(opts, :partition_key))
     |> put_if_present(value_name, encoded_or_nil(codec, Keyword.get(opts, value_option)))
     |> put_if_present("payload", encoded_or_nil(codec, Keyword.get(opts, :payload)))
