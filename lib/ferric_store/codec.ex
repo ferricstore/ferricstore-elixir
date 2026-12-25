@@ -91,7 +91,8 @@ defmodule FerricStore.Codec.Term do
   Stores any Elixir term, for programs that are Elixir on both sides.
 
   Atoms, tuples, dates and structs come back as they were. Workers in another language
-  cannot read it; use `FerricStore.Codec.JSON` for those.
+  cannot read it; use `FerricStore.Codec.JSON` for those. The same term is the same bytes
+  in every program that runs on the same release of Erlang/OTP.
 
   Reading is strict. An atom that this node has never seen, compressed terms and extra
   bytes at the end are refused with an `ArgumentError`, so stored bytes cannot fill the
@@ -105,7 +106,7 @@ defmodule FerricStore.Codec.Term do
   @behaviour FerricStore.Codec
 
   @impl true
-  def encode(value), do: :erlang.term_to_binary(value)
+  def encode(value), do: :erlang.term_to_binary(value, [:deterministic])
 
   @impl true
   def decode(<<131, 80, _compressed::binary>>),
@@ -125,8 +126,13 @@ defmodule FerricStore.Codec.JSON do
 
   It writes what `JsonCodec` of the Python and TypeScript SDKs reads. Keys and atoms
   come back as text, and a value that JSON cannot hold, such as a tuple, is refused.
+  The keys of a map are written in order, so that the same value is the same text in
+  every program; those inside a struct come in the order that its encoder gives them.
 
-      iex> bytes = FerricStore.Codec.JSON.encode(%{order: 1001, items: ["book"]})
+      iex> FerricStore.Codec.JSON.encode(%{order: 1001, items: ["book"]})
+      ~s({"items":["book"],"order":1001})
+
+      iex> bytes = ~s({"items":["book"],"order":1001})
       iex> FerricStore.Codec.JSON.decode(bytes)
       %{"order" => 1001, "items" => ["book"]}
   """
@@ -134,8 +140,19 @@ defmodule FerricStore.Codec.JSON do
   @behaviour FerricStore.Codec
 
   @impl true
-  def encode(value), do: Jason.encode!(value)
+  def encode(value), do: value |> ordered() |> Jason.encode!()
 
   @impl true
   def decode(value) when is_binary(value), do: Jason.decode!(value)
+
+  # A map with atoms as keys has the order in which this program first met them.
+  defp ordered(map) when is_map(map) and not is_struct(map) do
+    map
+    |> Enum.map(fn {key, value} -> {to_string(key), ordered(value)} end)
+    |> List.keysort(0)
+    |> Jason.OrderedObject.new()
+  end
+
+  defp ordered([value | rest]), do: [ordered(value) | ordered(rest)]
+  defp ordered(value), do: value
 end
