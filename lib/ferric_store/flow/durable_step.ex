@@ -18,6 +18,10 @@ defmodule FerricStore.Flow.DurableStep do
   alias FerricStore.{ClientIdentity, RequestContext, Result, Types}
   alias FerricStore.SDK.Flow, as: NativeFlow
 
+  # More than any value can have: a server may leave out those over 64 KiB
+  # when it is not told how much to send.
+  @largest_result 1024 * 1024 * 1024
+
   @spec advance(pid(), map(), keyword()) ::
           map() | {:error, FerricStore.Error.t() | DurableMutationOutcomeUnknownError.t()}
   def advance(client, job, opts) do
@@ -95,7 +99,9 @@ defmodule FerricStore.Flow.DurableStep do
   defp replay(client, job, ref, opts) do
     transport_opts = DurableStepOptions.transport_options(opts)
 
-    case NativeFlow.value_mget(client, %{"refs" => [ref]}, transport_opts) do
+    read = %{"refs" => [ref], "max_bytes" => @largest_result}
+
+    case NativeFlow.value_mget(client, read, transport_opts) do
       {:ok, [encoded]} when is_binary(encoded) -> decode_replay(job, encoded, opts)
       {:ok, [nil]} -> invalid_response(:missing_committed_value)
       {:ok, _other} -> invalid_response(:unexpected_committed_value_response)
