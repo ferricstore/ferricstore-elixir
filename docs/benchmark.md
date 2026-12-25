@@ -124,7 +124,7 @@ second fall below the supplied floor.
 Python comparison commands:
 
 ```bash
-cd /Users/yoavgea/repos/ferricstore-python
+cd ~/repos/ferricstore-python
 . .venv/bin/activate
 
 python examples/protocol_kv_benchmark.py \
@@ -207,7 +207,7 @@ mix run bench/queue_benchmark.exs \
 Python auto/no-partition throughput profile:
 
 ```bash
-cd /Users/yoavgea/repos/ferricstore-python
+cd ~/repos/ferricstore-python
 . .venv/bin/activate
 
 python examples/protocol_dbos_benchmark.py \
