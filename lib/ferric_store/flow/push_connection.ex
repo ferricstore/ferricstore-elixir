@@ -165,6 +165,7 @@ defmodule FerricStore.Flow.PushConnection do
       |> Map.put(:port, port)
       |> Map.put(:tls, Keyword.get(opts, :tls, false))
       |> Map.put(:event_handler, owner)
+      |> Map.put(:owner, owner)
 
     bootstrap_opts = [
       client_name: Keyword.get(opts, :client_name, @default_client_name),

@@ -70,12 +70,9 @@ subscription use up their time. So give no more credits than you can work off we
 
 ## Stopping
 
-> #### Close it, do not let it die {: .warning}
->
-> The connection of a subscription does not end with the process that opened it. If that process crashes, or
-> a supervisor stops a push worker, the server goes on sending jobs until the credits are used up, and each
-> of them waits for its lease to end. The connection goes away with the BEAM.
+A push worker that its supervisor stops ends its subscription, hands back the jobs that it has not started,
+and lets running handlers finish.
 
-So call `FerricStore.Queue.Worker.drain/2` before you stop a push worker. For a subscription of your own,
-`FerricStore.Flow.PushSubscription.drain/2` closes it and returns the jobs that you have not seen yet, to hand
-back with `FerricStore.Flow.release_many/3`.
+A subscription of your own ends with the process that opened it. Jobs that were sent and that nobody received
+then wait for their lease to end. `FerricStore.Flow.PushSubscription.drain/2` closes it and returns them, to
+hand back with `FerricStore.Flow.release_many/3`.

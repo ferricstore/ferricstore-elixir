@@ -12,6 +12,8 @@ defmodule FerricStore.SDK.Native.ConnectionInitializer do
   def run(endpoint, state_module) when is_atom(state_module) do
     case Socket.connect(endpoint) do
       {:ok, transport, socket} ->
+        watch_owner(endpoint)
+
         endpoint
         |> build_state(state_module, transport, socket)
         |> activate()
@@ -20,6 +22,11 @@ defmodule FerricStore.SDK.Native.ConnectionInitializer do
         {:stop, reason}
     end
   end
+
+  # A connection of one process, not of a client, is not supervised: it ends
+  # with that process, however that ended.
+  defp watch_owner(%{owner: owner}) when is_pid(owner), do: Process.monitor(owner)
+  defp watch_owner(_endpoint), do: :ok
 
   def activate(state) do
     case Socket.set_active_once(state.transport, state.socket) do

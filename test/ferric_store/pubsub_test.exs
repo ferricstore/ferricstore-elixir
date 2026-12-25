@@ -115,4 +115,23 @@ defmodule FerricStore.PubSubTest do
                     %{opcode: @command_exec, payload: %{"command" => "SUNSUBSCRIBE"}}},
                    100
   end
+
+  for {how, reason} <- [crashes: :kill, "is shut down": :shutdown] do
+    test "the connection of a session ends when the process that opened it #{how}" do
+      {:ok, server} = NativeServer.start_link(owner: self())
+      port = NativeServer.port(server)
+      test = self()
+
+      owner =
+        spawn(fn ->
+          {:ok, session} = PubSub.open_session("ferric://127.0.0.1:#{port}")
+          send(test, {:opened, session})
+          Process.sleep(:infinity)
+        end)
+
+      assert_receive {:opened, _session}, 2_000
+      Process.exit(owner, unquote(reason))
+      assert_receive {:native_server_disconnected, _connection, _reason}, 2_000
+    end
+  end
 end

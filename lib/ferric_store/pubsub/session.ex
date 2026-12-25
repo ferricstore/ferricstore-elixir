@@ -20,9 +20,8 @@ defmodule FerricStore.PubSub.Session do
   again after its connection broke: `recv/2` then returns an error. Open a new one, and
   read afresh what you may have missed, because messages of the time between are lost.
 
-  Close a session when you are done, also after an error. If the process that opened it
-  crashes instead, the session ends but its connection stays open, and subscribed, until
-  this BEAM ends.
+  Close a session when you are done, also after an error. It also ends, with its
+  connection, when the process that opened it crashes.
 
   ## Fields
 
