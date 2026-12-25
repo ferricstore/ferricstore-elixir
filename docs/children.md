@@ -72,8 +72,9 @@ handlers = %{
 
 > #### Workers of the children need the partition {: .info}
 >
-> Unless a child names a partition of its own, it goes into that of the parent. So the workers of
-> the children claim with `partition_key: :any`, or with the partition of the parent.
+> The children go into the partition of the parent. So the workers of the children claim with
+> `partition_key: :any`, or with the partition of the parent. A child that names another partition is
+> usually refused with `CROSSSLOT`, because the server keeps a family in one place.
 
 ## When does the parent go on?
 
