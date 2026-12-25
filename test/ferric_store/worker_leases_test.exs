@@ -105,6 +105,43 @@ defmodule FerricStore.WorkerLeasesTest do
     refute log =~ "lost the lease"
   end
 
+  test "a step that leases its Flow for less time than the worker is extended in that time" do
+    context = %{kind: :workflow}
+    {store, client} = FlowStore.start(self(), [{"a", "queued"}])
+    workflow = Workflow.new(client, "order", lease_ms: 60)
+    test = self()
+
+    handler = fn job ->
+      run = fn ->
+        send(test, {:in_step, self()})
+        wait(job)
+      end
+
+      {job, "charged"} =
+        Workflow.step(workflow, job, name: "charge", to_state: "packed", run: run)
+
+      send(test, {:after_step, self()})
+      wait(job)
+    end
+
+    # On its own the worker would extend it after ten seconds.
+    opts = [handlers: %{"queued" => handler}, claim_opts: [lease_ms: 30_000]]
+    start_worker(context, client, opts, lease_ms: 60)
+
+    extended = fn ->
+      for %{"lease_ms" => 30_000} = call <- FlowStore.calls(store, :extend_lease), do: call
+    end
+
+    assert_receive {:in_step, handler}
+    assert_eventually(fn -> extended.() != [] end, 60)
+    assert %{"lease_token" => "lease-1"} = List.last(extended.())
+
+    send(handler, {:return, "charged"})
+    assert_receive {:after_step, handler}
+    assert_eventually(fn -> List.last(extended.())["lease_token"] == "lease-2" end, 60)
+    send(handler, {:return, :complete})
+  end
+
   test "run_once extends the leases of its jobs" do
     {store, client} = FlowStore.start(self(), [{"a", "queued"}, {"b", "queued"}])
     queue = Queue.new(client, "email", lease_ms: 45)

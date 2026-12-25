@@ -6,6 +6,9 @@ defmodule FerricStore.Flow.LeaseKeeper do
   # settled or the batch ends. It costs one idle process for a batch that is
   # done before the first extension is due.
   #
+  # A step in a handler leases its Flow anew, maybe for less time than the worker
+  # does, so the next turn comes early enough for that lease too.
+  #
   # An extension that fails is asked for again at the next turn. The server says
   # who holds a Flow: after its second refusal a lease is lost, and a job that
   # was not started yet is left to the worker that has it now.
@@ -20,6 +23,8 @@ defmodule FerricStore.Flow.LeaseKeeper do
   @at_once 16
   @longest_turn_ms :timer.hours(8)
   @refusals_of_lost 2
+  # What the server gives to a step that names no lease.
+  @step_lease_ms 30_000
   @gone ["stale flow lease", "flow not found", "wrong state"]
 
   @lost 1
@@ -53,7 +58,7 @@ defmodule FerricStore.Flow.LeaseKeeper do
           owner: Process.monitor(owner),
           client: client,
           lease_ms: lease_ms,
-          every: lease_ms |> div(@renewals) |> max(1) |> min(@longest_turn_ms),
+          every: turn(lease_ms),
           flags: flags,
           held: held,
           moved: MapSet.new(),
@@ -91,15 +96,25 @@ defmodule FerricStore.Flow.LeaseKeeper do
     :ok
   end
 
+  @doc "A step leases the calling process's job for `lease_ms` from now, `nil` for the default."
+  @spec leased(map(), pos_integer() | nil) :: :ok
+  def leased(job, lease_ms) do
+    with %{id: id} = carried <- Process.get(@carried), ^id <- Types.get(job, :id) do
+      tell(carried.leases.keeper, {:leased, lease_ms || @step_lease_ms})
+    end
+
+    :ok
+  end
+
   @doc "A step gave the calling process's job new tokens, which are held from here on."
-  @spec moved(map()) :: :ok
-  def moved(job) do
+  @spec moved(map(), pos_integer() | nil) :: :ok
+  def moved(job, lease_ms) do
     with %{id: id} = carried <- Process.get(@carried), ^id <- Types.get(job, :id) do
       Process.put(@carried, %{carried | moved?: true})
       tell(carried.leases.keeper, {:moved, carried.index, DurableStepClaim.credentials(job)})
     end
 
-    :ok
+    leased(job, lease_ms)
   end
 
   @doc "Whether a step gave the job of the calling process new tokens."
@@ -122,6 +137,9 @@ defmodule FerricStore.Flow.LeaseKeeper do
       {:moved, index, job} ->
         state = %{state | held: Map.put(state.held, index, job)}
         keep(%{state | moved: MapSet.put(state.moved, index)}, due)
+
+      {:leased, lease_ms} ->
+        keep(state, min(due, now_ms() + turn(lease_ms)))
 
       :release ->
         :ok
@@ -189,6 +207,7 @@ defmodule FerricStore.Flow.LeaseKeeper do
     end
   end
 
+  defp turn(lease_ms), do: lease_ms |> div(@renewals) |> max(1) |> min(@longest_turn_ms)
   defp flag(state, index), do: :atomics.get(state.flags, index + 1)
   defp now_ms, do: System.monotonic_time(:millisecond)
 end

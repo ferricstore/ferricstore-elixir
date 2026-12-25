@@ -107,10 +107,14 @@ defmodule FerricStore.Test.FlowStore do
       else: claim_due(asked, payload, state)
   end
 
-  defp answer(:extend_lease, %{"id" => id, "fencing_token" => fence}, state) do
+  defp answer(:extend_lease, %{"id" => id, "fencing_token" => fence} = payload, state) do
     case state.flows[id] do
-      %{state: "running", fence: ^fence} -> {{:ok, "OK"}, state}
-      _stale -> {{:error, {:error, "ERR stale flow lease"}}, state}
+      %{state: "running", fence: ^fence, from: from} ->
+        short? = payload["return"] == "OK_ON_SUCCESS"
+        {{:ok, if(short?, do: "OK", else: claim(id, from, fence))}, state}
+
+      _stale ->
+        {{:error, {:error, "ERR stale flow lease"}}, state}
     end
   end
 

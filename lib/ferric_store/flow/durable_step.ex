@@ -131,8 +131,12 @@ defmodule FerricStore.Flow.DurableStep do
       |> put_option(opts, "now_ms", :now_ms)
 
     case NativeFlow.extend_lease(client, payload, DurableStepOptions.transport_options(opts)) do
-      {:ok, record} -> DurableStepClaim.validate_extended(job, record)
-      {:error, _reason} = error -> DurableMutationOutcome.normalize(error)
+      {:ok, record} ->
+        LeaseKeeper.leased(job, Keyword.get(opts, :lease_ms))
+        DurableStepClaim.validate_extended(job, record)
+
+      {:error, _reason} = error ->
+        DurableMutationOutcome.normalize(error)
     end
   end
 
@@ -160,7 +164,7 @@ defmodule FerricStore.Flow.DurableStep do
                Keyword.fetch!(opts, :to_state)
              ) do
           {:ok, refreshed} ->
-            LeaseKeeper.moved(refreshed)
+            LeaseKeeper.moved(refreshed, Keyword.get(opts, :lease_ms))
             {:ok, refreshed}
 
           {:error, reason} ->

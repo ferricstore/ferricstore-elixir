@@ -142,8 +142,8 @@ Flow from the state that was reached, so a `FerricStore.Workflow.Worker` needs a
   * **External providers still need a stable idempotency key.** A worker can die after the
     provider took the money and before the result is stored. The function then runs again, and
     the key is what tells the provider that it is the same charge.
-  * **The lease must be longer than the function takes.** It starts anew before the function
-    and after it, but nothing extends it in between.
+  * **Outside a worker the lease must be longer than the function takes.** It starts anew before
+    the function and after it. In a handler the worker extends it in between; elsewhere nothing does.
 
 A handler of `FerricStore.Workflow.Worker` that calls `advance/3` or `step/3` holds tokens
 that the worker does not know. It must then finish the Flow itself, with the job that it got

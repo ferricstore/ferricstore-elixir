@@ -541,8 +541,9 @@ defmodule FerricStore.Flow do
     * `:codec` - as everywhere; with `FerricStore.Codec.Raw`, the default, the
       function must return a binary.
     * `:lease_ms` - hold the Flow this many milliseconds, `30_000` unless given. It
-      counts anew before the function runs and after its result is stored, so give
-      more than the function takes: nothing extends the lease while it runs.
+      counts anew before the function runs and after its result is stored. In a
+      handler the worker extends it. Elsewhere nothing does while the function runs,
+      so give more than it takes.
     * `:now_ms`, `:timeout`, `:call_timeout` - see
       [Options that every function takes](#module-options-that-every-function-takes).
 
