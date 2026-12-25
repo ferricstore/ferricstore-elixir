@@ -56,8 +56,10 @@ defmodule FerricStore.SDK.Native.ConnectionInitializer do
       max_request_bytes: policy.max_request_bytes,
       max_response_bytes: policy.max_response_bytes,
       max_response_buffer_bytes: policy.max_response_buffer_bytes,
-      configured_max_in_flight: policy.max_in_flight,
-      configured_max_in_flight_per_lane: policy.max_in_flight_per_lane,
+      configured_in_flight: %{
+        connection: policy.max_in_flight,
+        lane: policy.max_in_flight_per_lane
+      },
       max_in_flight: policy.max_in_flight,
       max_in_flight_per_lane: policy.max_in_flight_per_lane,
       server_frame_assembler:

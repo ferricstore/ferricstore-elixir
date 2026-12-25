@@ -1,6 +1,7 @@
 defmodule FerricStore.Flow.CompleteAndClaim do
   @moduledoc false
 
+  alias FerricStore.{BlockingBudget, RequestContext, Result}
   alias FerricStore.Codec.Raw
 
   alias FerricStore.Flow.{
@@ -13,7 +14,6 @@ defmodule FerricStore.Flow.CompleteAndClaim do
   }
 
   alias FerricStore.Protocol.{FlowClaimPartitionsCodec, FlowPushCodec}
-  alias FerricStore.{BlockingBudget, RequestContext, Result}
   alias FerricStore.SDK.Native.PreparedRequests
 
   @default_timeout 5_000

@@ -51,49 +51,66 @@ defmodule FerricStore.Workflow.Worker do
   Return `{:retry, opts}` for trouble that passes, and catch exceptions that mean the same.
 
   A handler that calls `FerricStore.Workflow.step/3` or `advance/3` itself holds new tokens
-  that the worker does not know. It must also finish the Flow itself, with the job that it
-  got back; what it returns is refused then and does no harm.
+  that only it knows. It must also finish the Flow itself, with the job that it got back;
+  what it returns is refused then and does no harm. The worker extends the new lease too.
 
   > #### The codec must be able to store the result {: .warning}
   >
   > `FerricStore.Codec.Raw`, the default, takes text, numbers and atoms. With
-  > `{:complete, %{…}}` the Flow is not completed, nothing is logged, and the handler runs
-  > again when the lease ends. Give the workflow `codec: FerricStore.Codec.JSON`, or another
-  > one that fits.
+  > `{:complete, %{…}}` the Flow **fails**, with `what the handler returned cannot be stored`
+  > as its error. Give the workflow `codec: FerricStore.Codec.JSON`, or another one that
+  > fits. A reason for `:retry` that the codec does not take is stored as `inspect/1` prints
+  > it.
 
-  ## Size the lease for the whole batch
+  ## The lease of a Flow
 
   For each state the worker claims `:batch_size` Flows at once and runs `:concurrency` of
-  them at a time. The leases of all of them start with the claim. So `:lease_ms` in
-  `FerricStore.Workflow.new/3` must be more than `batch_size / concurrency` times the
-  longest step; for slow steps set a small `:batch_size`.
+  them at a time. It extends the leases of all of them, each third of the lease, until they
+  are done. So a step may take as long as it takes, and the lease only says how soon others
+  notice that a worker died: `:lease_ms` in `FerricStore.Workflow.new/3`, or in
+  `:claim_opts`.
+
+  A worker that could not reach the server for the time of a lease may lose its Flows. It
+  logs that. Those that it had not started it leaves to the worker that has them now; what a
+  running handler returns is refused.
+
+  With `lease_renewal: false` the leases end `:lease_ms` after the claim. Then that must be
+  more than `batch_size / concurrency` times the longest step.
 
   ## Stopping
 
-  > #### Drain a worker before you stop it {: .warning}
-  >
-  > A supervisor that stops a worker does not wait for its handlers: they are killed, and
-  > their Flows run again when the lease ends. Call `drain/2` first, for example from
-  > `c:Application.prep_stop/1`.
+  A worker that its supervisor stops claims no more, hands the Flows that it has not started
+  back, and lets running handlers finish for up to `:drain_timeout`. After that they get a
+  `:shutdown`, and their Flows go back too. The child specification gives it the time for
+  that. Handing back needs ferricstore2 0.2.11 or newer; elsewhere those Flows wait for their
+  lease to end.
+
+  `drain/2` does the same at a moment that you choose, and says how many Flows went back. A
+  worker also stops when the process that started it ends.
 
   ## Errors
 
-  A failed claim is tried again after `:poll_interval`, also while the server is away. The
-  worker stops with `{:claim_refused, error}` when the server does not know
-  `:prefer_partitions`, which needs ferricstore2 0.2.12 or newer.
+  A failed claim is tried again after `:poll_interval`, also while the server is away, and
+  logged when the reason is a new one. So is every Flow whose outcome the server refuses,
+  since it is not the worker's any more. The worker stops with `{:claim_refused, error}` when
+  the server does not know `:prefer_partitions`, which needs ferricstore2 0.2.12 or newer.
+
+  When a policy limits how many Flows may run, a claim for more than there are places is
+  refused as a whole. The worker then asks for as many as may run, and for one.
 
   ## Fields
 
   The struct is the state of the process, and is only of use in a debugger. `:workflow`,
   `:handlers`, `:concurrency`, `:batch_size`, `:poll_interval` and `:claim_opts` are the
-  options of `start_link/1`. `:states` are the keys of the handlers, `:task_supervisor` runs
-  the handlers, and `:drained` is `true` after `drain/2`.
+  options of `start_link/1`. `:states` are the keys of the handlers, `:lease_ms` is the lease
+  that it extends, `nil` for none, `:shutdown` what it does when it is stopped,
+  `:task_supervisor` runs the handlers, and `:drained` is `true` after `drain/2`.
   """
 
   use GenServer
 
   alias FerricStore.{FailureFormatter, Types, Workflow}
-  alias FerricStore.Flow.ClaimPreference
+  alias FerricStore.Flow.{ClaimPreference, LeaseKeeper, WorkerClaim}
   alias FerricStore.Queue.{WorkerBatch, WorkerDrain}
   alias FerricStore.Workflow.Outcome
 
@@ -109,6 +126,8 @@ defmodule FerricStore.Workflow.Worker do
     :batch_size,
     :poll_interval,
     :claim_opts,
+    :lease_ms,
+    :shutdown,
     drained: false
   ]
 
@@ -130,6 +149,11 @@ defmodule FerricStore.Workflow.Worker do
       states, `:block_ms` makes the others wait too, since they are asked in turn; and it
       can hold up other calls of the same client, so give such a worker its own.
 
+    * `:lease_renewal` - `false` lets the leases end `:lease_ms` after the claim, `true`
+      unless given. See [The lease of a Flow](#module-the-lease-of-a-flow).
+    * `:drain_timeout` - how long running handlers may go on when the worker is stopped by
+      its supervisor, in milliseconds or `:infinity`, `25_000` unless given.
+
   Returns `{:ok, pid}`, or `{:error, reason}`, such as
   `{:invalid_option, :handlers, value}`.
 
@@ -145,6 +169,10 @@ defmodule FerricStore.Workflow.Worker do
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts) when is_list(opts), do: GenServer.start_link(__MODULE__, opts)
+
+  @doc false
+  def child_spec(opts),
+    do: opts |> super() |> Map.put(:shutdown, WorkerDrain.child_shutdown(opts))
 
   @doc """
   Stops a worker after the batch it is working on.
@@ -167,8 +195,9 @@ defmodule FerricStore.Workflow.Worker do
   @doc ~S"""
   Stops claiming, lets running handlers finish, and hands the other Flows back.
 
-  Call it before the node goes down, so that another worker has them at once. The options
-  and what it returns are those of `FerricStore.Queue.Worker.drain/2`.
+  Another worker then has them at once. The options and what it returns are those of
+  `FerricStore.Queue.Worker.drain/2`. A worker that its supervisor stops does the same by
+  itself.
 
   A handler that moved its Flow on itself, with `FerricStore.Workflow.advance/3` or
   `step/3`, holds a lease that the worker does not know. If the drain stops it, its Flow
@@ -191,7 +220,10 @@ defmodule FerricStore.Workflow.Worker do
     with {:ok, %Workflow{} = workflow} <- require_workflow(Keyword.get(opts, :workflow)),
          {:ok, handlers} <- require_handlers(Keyword.get(opts, :handlers)),
          {:ok, concurrency} <- WorkerBatch.concurrency(opts),
+         {:ok, drain_timeout} <- WorkerDrain.shutdown_timeout(opts),
          {:ok, supervisor} <- Task.Supervisor.start_link() do
+      claim_opts = Keyword.get(opts, :claim_opts, [])
+
       state = %__MODULE__{
         workflow: workflow,
         handlers: handlers,
@@ -200,7 +232,9 @@ defmodule FerricStore.Workflow.Worker do
         concurrency: concurrency,
         batch_size: Keyword.get(opts, :batch_size, @default_batch_size),
         poll_interval: Keyword.get(opts, :poll_interval, @default_poll_interval),
-        claim_opts: Keyword.get(opts, :claim_opts, [])
+        claim_opts: claim_opts,
+        lease_ms: LeaseKeeper.lease_ms(opts, claim_opts, workflow.lease_ms),
+        shutdown: WorkerDrain.shutdown_plan(drain_timeout)
       }
 
       send(self(), :poll)
@@ -226,6 +260,10 @@ defmodule FerricStore.Workflow.Worker do
     end
   end
 
+  # That of the parent goes to `terminate/2`, not here.
+  def handle_info({:EXIT, _linked, reason}, state) when reason != :normal,
+    do: {:stop, reason, state}
+
   def handle_info(_message, state), do: {:noreply, state}
 
   defp finish_drain(state, drain) do
@@ -237,7 +275,7 @@ defmodule FerricStore.Workflow.Worker do
   # A drain ends the cycle where it is.
   defp poll_states(state) do
     Enum.reduce_while(state.states, false, fn flow_state, worked? ->
-      with nil <- WorkerDrain.pending(),
+      with nil <- WorkerDrain.pending(state.shutdown),
            {claimed?, nil} <- poll_state(state, flow_state) do
         {:cont, worked? or claimed?}
       else
@@ -255,7 +293,9 @@ defmodule FerricStore.Workflow.Worker do
       |> Keyword.put(:include_state, true)
       |> ClaimPreference.ask()
 
-    case Workflow.claim(state.workflow, flow_state, claim_opts) do
+    source = "#{state.workflow.type}/#{flow_state}"
+
+    case WorkerClaim.run(claim_opts, source, &Workflow.claim(state.workflow, flow_state, &1)) do
       jobs when is_list(jobs) and jobs != [] ->
         {_results, drain} = WorkerBatch.run(jobs, plan(state, flow_state))
         {true, drain}
@@ -274,6 +314,8 @@ defmodule FerricStore.Workflow.Worker do
       client: workflow.client,
       concurrency: state.concurrency,
       supervisor: state.task_supervisor,
+      lease_ms: state.lease_ms,
+      shutdown: state.shutdown,
       handle: &handle(state.handlers, flow_state, &1),
       settle: &Outcome.apply(workflow, &1, &2),
       exit: &Outcome.fail(workflow, &1, "handler exit: #{inspect(&2)}"),

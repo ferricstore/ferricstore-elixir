@@ -24,31 +24,34 @@ defmodule FerricStore.Queue.Worker do
   `"attempts"`. It runs in a process of its own.
 
     * `{:error, reason}`, an exception or a crash - the job **fails for good**. Its error
-      is the reason as `inspect/1` shows it, or `handler exception: …`. For another try
-      later use `FerricStore.Workflow.Worker`, whose handlers can ask for it.
+      is the reason, as `inspect/1` shows it if it is not a text, or `handler exception: …`.
+      For another try later use `FerricStore.Workflow.Worker`, whose handlers can ask for it.
     * `{:release, opts}` - the job goes back with no attempt spent; the options are those
       of `FerricStore.Queue.release/3`.
     * anything else - the job is completed. **The value is thrown away.** To keep a result,
       store it in your handler, or use `FerricStore.Workflow.Worker` or
       `FerricStore.Queue.run_once/3`.
 
-  ## Size the lease for the whole batch
+  ## The lease of a job
 
-  A worker claims `:batch_size` jobs at once and runs `:concurrency` of them at a time. The
-  leases of all of them start with the claim, and nothing extends them. With the default
-  values, 16 jobs one after the other under a lease of 30 seconds, each may take less than
-  two seconds. If they take longer, the last ones run out, another worker does them again,
-  and the first worker's completion is refused.
+  A worker claims `:batch_size` jobs at once and runs `:concurrency` of them at a time. It
+  extends the leases of all of them, also of those that wait for their turn, each third of
+  the lease, until they are done. So a job may take as long as it takes, and the lease only
+  says how soon others notice that a worker died: `:lease_ms` in `FerricStore.Queue.new/3`,
+  or in `:claim_opts`.
 
-  So for slow jobs set a small `:batch_size`, or a long `:lease_ms` in
-  `FerricStore.Queue.new/3`: more than `batch_size / concurrency` times the longest job.
+  A worker that could not reach the server for the time of a lease may lose its jobs. It
+  logs that. Those that it had not started it leaves to the worker that has them now; one
+  that is running goes on, and its completion is refused.
+
+  With `lease_renewal: false` the leases end `:lease_ms` after the claim. Then that must be
+  more than `batch_size / concurrency` times the longest job.
 
   ## Pull and push
 
   A worker normally *pulls*: it asks for jobs, and when there are none it asks again after
   `:poll_interval`. Give `claim_opts: [block_ms: 5_000]` to let the server hold the question
-  until a job comes; then work starts at once, with few requests. Such a worker needs a
-  client of its own: other calls of the same client can be held up behind the waiting one.
+  until a job comes; then work starts at once, with few requests.
 
   With *push* the server sends jobs over a connection of its own as they come. It needs
   `:target`, and `claim_opts: [payload: false, include_record: false]`, since pushed jobs
@@ -57,36 +60,43 @@ defmodule FerricStore.Queue.Worker do
   the subscription, the worker stops with `{:push_closed, reason}` and its supervisor
   starts it anew.
 
-
   ## Stopping
 
-  > #### Drain a worker before you stop it {: .warning}
-  >
-  > A supervisor that stops a worker does not wait for its handlers: they are killed. The
-  > jobs of the batch, also those that were already done, run again when their lease ends.
-  > In push mode the connection stays open as well, and the server goes on sending it jobs
-  > that nobody works on. Call `drain/2` first, for example from `c:Application.prep_stop/1`.
+  A worker that its supervisor stops claims no more, hands the jobs that it has not started
+  back, and lets running handlers finish for up to `:drain_timeout`. After that they get a
+  `:shutdown`, and their jobs go back too. The child specification gives it the time for
+  that. Handing back needs ferricstore2 0.2.11 or newer; elsewhere those jobs wait for their
+  lease to end.
+
+  `drain/2` does the same at a moment that you choose, and says how many jobs went back. A
+  worker also stops when the process that started it ends.
 
   ## Errors
 
-  A failed claim is tried again after `:poll_interval`, also while the server is away. A
-  completion that fails is sent again at the next turn. The worker stops with
-  `{:claim_refused, error}` when the server does not know `:prefer_partitions`, which needs
-  ferricstore2 0.2.12 or newer.
+  A failed claim is tried again after `:poll_interval`, also while the server is away, and
+  logged when the reason is a new one. A completion that fails is sent again at the next
+  turn; one that the server refuses, since the job is not the worker's any more, is logged.
+  The worker stops with `{:claim_refused, error}` when the server does not know
+  `:prefer_partitions`, which needs ferricstore2 0.2.12 or newer.
+
+  When a policy limits how many jobs may run, a claim for more than there are places is
+  refused as a whole. The worker then asks for as many as may run, and for one.
 
   ## Fields
 
   The struct is the state of the process, and is only of use in a debugger. `:queue`,
   `:handler`, `:target`, `:mode`, `:concurrency`, `:batch_size`, `:poll_interval`,
-  `:claim_opts` and `:complete_opts` are the options of `start_link/1`. `:subscription` and
-  `:receiver_task` are the processes of push mode, `:task_supervisor` runs the handlers,
+  `:claim_opts` and `:complete_opts` are the options of `start_link/1`. `:lease_ms` is the
+  lease that it extends, `nil` for none, and `:shutdown` what it does when it is stopped.
+  `:subscription` and `:receiver_task` are the processes of push mode, `:task_supervisor`
+  runs the handlers,
   `:drained` is `true` after `drain/2`, and `:pending_complete` are finished jobs that the
   server does not know about yet.
   """
 
   use GenServer
 
-  alias FerricStore.Flow.PushSubscription
+  alias FerricStore.Flow.{LeaseKeeper, PushSubscription}
   alias FerricStore.Queue
   alias FerricStore.Queue.{WorkerBatch, WorkerDrain, WorkerJobs, WorkerPull, WorkerPush}
 
@@ -107,6 +117,8 @@ defmodule FerricStore.Queue.Worker do
     :poll_interval,
     :claim_opts,
     :complete_opts,
+    :lease_ms,
+    :shutdown,
     drained: false,
     pending_complete: []
   ]
@@ -120,8 +132,7 @@ defmodule FerricStore.Queue.Worker do
     * `:handler` - a function that takes a job; see
       [What the handler returns](#module-what-the-handler-returns). Required.
     * `:concurrency` - how many handlers run at the same time, `1` unless given.
-    * `:batch_size` - how many jobs to claim at once, `16` unless given. See
-      [Size the lease for the whole batch](#module-size-the-lease-for-the-whole-batch).
+    * `:batch_size` - how many jobs to claim at once, `16` unless given.
     * `:poll_interval` - milliseconds between two claims when there was nothing to do,
       `50` unless given.
     * `:claim_opts` - more options for each claim, as in `FerricStore.Queue.claim/2`: for
@@ -130,6 +141,10 @@ defmodule FerricStore.Queue.Worker do
       each claim; such a worker pulls.
     * `:complete_opts` - options for `FerricStore.Queue.complete_many/3`,
       `[return_ok_on_success: true]` unless given.
+    * `:lease_renewal` - `false` lets the leases end `:lease_ms` after the claim, `true`
+      unless given. See [The lease of a job](#module-the-lease-of-a-job).
+    * `:drain_timeout` - how long running handlers may go on when the worker is stopped by
+      its supervisor, in milliseconds or `:infinity`, `25_000` unless given.
     * `:mode` - `:auto`, `:pull` or `:push`, `:auto` unless given. See
       [Pull and push](#module-pull-and-push).
     * `:target` - for push: the URL or the options of `FerricStore.start_link/1`.
@@ -152,6 +167,10 @@ defmodule FerricStore.Queue.Worker do
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts) when is_list(opts), do: GenServer.start_link(__MODULE__, opts)
 
+  @doc false
+  def child_spec(opts),
+    do: opts |> super() |> Map.put(:shutdown, WorkerDrain.child_shutdown(opts))
+
   @doc """
   Stops a worker after the batch it is working on.
 
@@ -159,7 +178,7 @@ defmodule FerricStore.Queue.Worker do
   it returns all the same, and the worker stops when it is done. Always returns `:ok`,
   also for a worker that is gone.
 
-  To hand back what is not done yet, use `drain/2` first.
+  To hand back what is not done yet, use `drain/2` first, or stop its supervisor.
 
   ## Examples
 
@@ -179,8 +198,9 @@ defmodule FerricStore.Queue.Worker do
   not have to wait for their leases. Jobs whose handler has not started are released right
   away, with no attempt spent.
 
-  The worker stays alive and idle, since its supervisor would restart it to claim again.
-  Call it from `c:Application.prep_stop/1`, or before you terminate the child.
+  The worker stays alive and idle, since its supervisor would restart it to claim again. A
+  worker that its supervisor stops does the same by itself, so call this one to stop work
+  earlier, or to learn how much is left.
 
   ## Options
 
@@ -216,6 +236,8 @@ defmodule FerricStore.Queue.Worker do
     with {:ok, %Queue{} = queue} <- require_queue(Keyword.get(opts, :queue)),
          {:ok, handler} <- require_handler(Keyword.get(opts, :handler)),
          {:ok, concurrency} <- WorkerBatch.concurrency(opts),
+         {:ok, drain_timeout} <- WorkerDrain.shutdown_timeout(opts),
+         claim_opts = Keyword.get(opts, :claim_opts, []),
          state = %__MODULE__{
            queue: queue,
            handler: handler,
@@ -224,8 +246,10 @@ defmodule FerricStore.Queue.Worker do
            concurrency: concurrency,
            batch_size: Keyword.get(opts, :batch_size, @default_batch_size),
            poll_interval: Keyword.get(opts, :poll_interval, @default_poll_interval),
-           claim_opts: Keyword.get(opts, :claim_opts, []),
-           complete_opts: Keyword.get(opts, :complete_opts, return_ok_on_success: true)
+           claim_opts: claim_opts,
+           complete_opts: Keyword.get(opts, :complete_opts, return_ok_on_success: true),
+           lease_ms: LeaseKeeper.lease_ms(opts, claim_opts, queue.lease_ms),
+           shutdown: WorkerDrain.shutdown_plan(drain_timeout)
          },
          {:ok, started} <-
            WorkerPush.start(state, Keyword.get(opts, :initial_credits, @default_initial_credits)),
@@ -238,11 +262,15 @@ defmodule FerricStore.Queue.Worker do
   def handle_info({:ferricstore_worker_drain, request}, state),
     do: {:noreply, drain_idle(state, WorkerDrain.accept(request))}
 
+  # That of the parent goes to `terminate/2`, not here.
+  def handle_info({:EXIT, _linked, reason}, state) when reason != :normal,
+    do: {:stop, reason, state}
+
   def handle_info(_message, %{drained: true} = state), do: {:noreply, state}
 
   def handle_info(:poll, state) do
     # A drain that waits behind this message must not see one more claim.
-    case WorkerDrain.pending() do
+    case WorkerDrain.pending(state.shutdown) do
       nil -> poll(state)
       drain -> {:noreply, drain_idle(state, drain)}
     end
@@ -251,8 +279,7 @@ defmodule FerricStore.Queue.Worker do
   def handle_info({:push_batch, jobs}, %{subscription: sub} = state) when is_pid(sub) do
     case WorkerJobs.run(%{state | receiver_task: nil}, jobs) do
       {completed, nil} ->
-        if completed != [],
-          do: _ = Queue.complete_many(state.queue, completed, state.complete_opts)
+        if completed != [], do: WorkerJobs.complete(state, completed)
 
         _ = PushSubscription.grant_credits(sub, length(jobs), no_reply: true)
         {:noreply, %{state | receiver_task: WorkerPush.receive_next(sub)}}
@@ -269,10 +296,11 @@ defmodule FerricStore.Queue.Worker do
 
   @impl true
   def terminate(_reason, state) do
-    if is_pid(state.subscription), do: PushSubscription.close(state.subscription)
+    # The server goes on to send jobs until the subscription ends.
+    if is_pid(state.subscription),
+      do: WorkerJobs.drain_idle(state, WorkerDrain.shutdown(state.shutdown, nil))
 
-    if state.pending_complete != [],
-      do: _ = Queue.complete_many(state.queue, state.pending_complete, state.complete_opts)
+    if state.pending_complete != [], do: WorkerJobs.complete(state, state.pending_complete)
 
     :ok
   end

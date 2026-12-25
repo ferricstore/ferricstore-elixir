@@ -7,19 +7,26 @@ defmodule FerricStore.Queue.WorkerDrain do
   #
   # A worker is busy with a batch most of the time, so the request is a plain
   # message that its batch loop looks for between jobs, not a GenServer call.
+  #
+  # A supervisor that ends the worker starts the same: the worker traps exits, so
+  # that its parent's `{:EXIT, parent, reason}` waits in its mailbox. The worker
+  # sends it to itself again when all is handed back, and ends with it.
 
   alias FerricStore.{Flow, RequestLimits}
+  alias FerricStore.Flow.LeaseKeeper
 
   @default_timeout 25_000
   @max_timeout 4_294_967_295
   @max_reason_bytes 64
   @max_items RequestLimits.max_batch_items()
-  @lease_gone ["stale flow lease", "flow not found", "wrong state"]
+  # For what a stopping worker does besides waiting for its handlers.
+  @shutdown_margin 10_000
 
   @enforce_keys [:reply_to, :reason, :deadline]
-  defstruct [:reply_to, :reason, :deadline, released: 0, timed_out: false, error: nil]
+  defstruct [:reply_to, :reason, :deadline, :ended, released: 0, timed_out: false, error: nil]
 
   @type t :: %__MODULE__{}
+  @type shutdown :: %{parent: pid() | nil, timeout: timeout()}
   @type result ::
           {:ok, %{released: non_neg_integer(), timed_out: boolean()}} | {:error, term()}
 
@@ -36,13 +43,67 @@ defmodule FerricStore.Queue.WorkerDrain do
   end
 
   @doc "The drain waiting in the caller's mailbox, if there is one."
-  @spec pending() :: t() | nil
-  def pending do
+  @spec pending(shutdown() | nil) :: t() | nil
+  def pending(shutdown) do
+    parent = parent(shutdown)
+
     receive do
+      {:EXIT, ^parent, _reason} = ended -> shutdown(shutdown, ended)
       {:ferricstore_worker_drain, request} -> accept(request)
     after
       0 -> nil
     end
+  end
+
+  @doc "How long handlers may go on when a supervisor ends their worker."
+  @spec shutdown_timeout(keyword()) :: {:ok, timeout()} | {:error, term()}
+  def shutdown_timeout(opts) do
+    timeout = Keyword.get(opts, :drain_timeout, @default_timeout)
+
+    if valid_timeout?(timeout),
+      do: {:ok, timeout},
+      else: {:error, {:invalid_option, :drain_timeout, timeout}}
+  end
+
+  @doc """
+  The `:shutdown` of a worker's child specification: long enough for a claim that
+  waits at the server, the handlers, and what the worker says to the server after.
+  """
+  @spec child_shutdown(keyword()) :: timeout()
+  def child_shutdown(opts) do
+    case shutdown_timeout(opts) do
+      {:ok, timeout} when is_integer(timeout) ->
+        waits = opts |> Keyword.get(:claim_opts, []) |> Keyword.get(:block_ms)
+        min(timeout + (waits || 0) + @shutdown_margin, @max_timeout)
+
+      _endless_or_invalid ->
+        :infinity
+    end
+  end
+
+  @doc "What the caller, a worker that starts, does when its parent ends it."
+  @spec shutdown_plan(timeout()) :: shutdown()
+  def shutdown_plan(timeout) do
+    Process.flag(:trap_exit, true)
+
+    parent =
+      case Process.get(:"$ancestors") do
+        [parent | _ancestors] when is_pid(parent) -> parent
+        [name | _ancestors] when is_atom(name) -> Process.whereis(name)
+        _none -> nil
+      end
+
+    %{parent: parent, timeout: timeout}
+  end
+
+  @spec parent(shutdown() | nil) :: pid() | :none
+  def parent(%{parent: parent}) when is_pid(parent), do: parent
+  def parent(_none), do: :none
+
+  @spec shutdown(shutdown(), tuple()) :: t()
+  def shutdown(%{timeout: timeout}, ended) do
+    deadline = if timeout == :infinity, do: :infinity, else: now_ms() + timeout
+    %__MODULE__{reply_to: nil, reason: "shutdown", deadline: deadline, ended: ended}
   end
 
   @spec accept(map()) :: t()
@@ -79,6 +140,11 @@ defmodule FerricStore.Queue.WorkerDrain do
   def keep_error(%__MODULE__{} = drain, _later), do: drain
 
   @spec reply(t()) :: :ok
+  def reply(%__MODULE__{ended: ended}) when ended != nil do
+    send(self(), ended)
+    :ok
+  end
+
   def reply(%__MODULE__{reply_to: reply_to} = drain) do
     result =
       if drain.error,
@@ -112,7 +178,7 @@ defmodule FerricStore.Queue.WorkerDrain do
   defp count("OK", drain), do: %{drain | released: drain.released + 1}
 
   defp count(["error", message], drain) when is_binary(message) do
-    if String.contains?(message, @lease_gone),
+    if LeaseKeeper.gone?(message),
       do: drain,
       else: keep_error(drain, %FerricStore.Error{message: message, status: :error, raw: message})
   end

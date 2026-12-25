@@ -70,12 +70,12 @@ defmodule FerricStore.SDK.Native.FlowControl do
           ),
         max_in_flight:
           cap_limit(
-            state.configured_max_in_flight,
+            state.configured_in_flight.connection,
             map_option(flow_control, :max_inflight_per_connection)
           ),
         max_in_flight_per_lane:
           cap_limit(
-            state.configured_max_in_flight_per_lane,
+            state.configured_in_flight.lane,
             map_option(flow_control, :max_inflight_per_lane)
           ),
         max_waiting_lanes: WaitingLanes.max(map_option(multiplexing, :max_lanes_per_connection)),
@@ -131,14 +131,14 @@ defmodule FerricStore.SDK.Native.FlowControl do
           window_limit(
             limits,
             :max_in_flight,
-            state.configured_max_in_flight,
+            state.configured_in_flight.connection,
             state.max_in_flight
           ),
         max_in_flight_per_lane:
           window_limit(
             limits,
             :max_in_flight_per_lane,
-            state.configured_max_in_flight_per_lane,
+            state.configured_in_flight.lane,
             state.max_in_flight_per_lane
           )
     }

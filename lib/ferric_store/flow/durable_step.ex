@@ -11,6 +11,7 @@ defmodule FerricStore.Flow.DurableStep do
     DurableStepClaim,
     DurableStepJournal,
     DurableStepOptions,
+    LeaseKeeper,
     ResponseDecodeRuntime
   }
 
@@ -155,8 +156,12 @@ defmodule FerricStore.Flow.DurableStep do
                claim,
                Keyword.fetch!(opts, :to_state)
              ) do
-          {:ok, refreshed} -> {:ok, refreshed}
-          {:error, reason} -> DurableMutationOutcome.unknown({:error, reason})
+          {:ok, refreshed} ->
+            LeaseKeeper.moved(refreshed)
+            {:ok, refreshed}
+
+          {:error, reason} ->
+            DurableMutationOutcome.unknown({:error, reason})
         end
 
       {:error, _reason} = error ->

@@ -10,6 +10,11 @@ defmodule FerricStore.FailureFormatter do
     _kind, _reason -> fallback
   end
 
+  @doc "What went wrong, for the record: text as it is, anything else printed."
+  @spec reason(term()) :: binary()
+  def reason(reason) when is_binary(reason), do: reason
+  def reason(reason), do: inspect_term(reason)
+
   @spec inspect_term(term()) :: binary()
   def inspect_term(term) do
     inspect(term, limit: 20, printable_limit: 200)

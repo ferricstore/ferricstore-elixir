@@ -14,7 +14,8 @@ defmodule FerricStore.Queue.WorkerPull do
   # reported with the completions that did not go through.
 
   alias FerricStore.{Error, Queue}
-  alias FerricStore.Flow.{ClaimPreference, CompleteAndClaimFallback}
+  alias FerricStore.Flow.{ClaimPreference, CompleteAndClaimFallback, WorkerClaim, WorkerLog}
+  alias FerricStore.Queue.WorkerJobs
 
   @spec compact_claims?(keyword()) :: boolean()
   def compact_claims?(claim_opts) do
@@ -59,9 +60,25 @@ defmodule FerricStore.Queue.WorkerPull do
       %{completed: {:error, _reason}, claimed: claimed} ->
         failed_complete(claimed, done, claim_opts)
 
-      %{claimed: claimed} ->
-        claimed(claimed, claim_opts)
+      %{completed: completed, claimed: claimed} ->
+        WorkerLog.all_settled(completed, done)
+        fused_claim(state, claimed, claim_opts)
     end
+  end
+
+  defp fused_claim(state, {:error, error}, claim_opts) do
+    # Asks for as many as may run.
+    if WorkerClaim.limited?(error) do
+      claim(state.queue, claim_opts)
+    else
+      WorkerLog.claim_failed(error, state.queue.type)
+      claimed({:error, error}, claim_opts)
+    end
+  end
+
+  defp fused_claim(state, jobs, claim_opts) do
+    WorkerLog.claim_answered(state.queue.type)
+    claimed(jobs, claim_opts)
   end
 
   defp failed_complete({:error, error}, done, claim_opts) do
@@ -85,13 +102,17 @@ defmodule FerricStore.Queue.WorkerPull do
   defp refused(_reason, _state, done, _claim_opts), do: {:error, done}
 
   defp complete_then_claim(state, done, claim_opts) do
-    case Queue.complete_many(state.queue, done, state.complete_opts) do
+    case WorkerJobs.complete(state, done) do
       {:error, _reason} -> {:error, done}
       _completed -> claim(state.queue, claim_opts)
     end
   end
 
-  defp claim(queue, claim_opts), do: queue |> Queue.claim(claim_opts) |> claimed(claim_opts)
+  defp claim(queue, claim_opts) do
+    claim_opts
+    |> WorkerClaim.run(queue.type, &Queue.claim(queue, &1))
+    |> claimed(claim_opts)
+  end
 
   defp claimed(jobs, _claim_opts) when is_list(jobs), do: {:ok, jobs, []}
 

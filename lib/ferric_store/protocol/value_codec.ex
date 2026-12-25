@@ -95,6 +95,8 @@ defmodule FerricStore.Protocol.ValueCodec do
 
   defp decode_map(0, rest, acc, _depth, remaining), do: {:ok, acc, rest, remaining}
 
+  # Of several values for one key the first counts: FerricStore 0.12.26 sends the
+  # code of a governance refusal, and then a general one.
   defp decode_map(
          count,
          <<key_length::32, key::binary-size(key_length), rest::binary>>,
@@ -104,13 +106,8 @@ defmodule FerricStore.Protocol.ValueCodec do
        ) do
     key = BinaryDetacher.detach(key)
 
-    if Map.has_key?(acc, key) do
-      {:error, {:duplicate_map_key, %{bytes: byte_size(key)}}}
-    else
-      with {:ok, value, rest, remaining} <- do_decode(rest, depth, remaining) do
-        decode_map(count - 1, rest, Map.put(acc, key, value), depth, remaining)
-      end
-    end
+    with {:ok, value, rest, remaining} <- do_decode(rest, depth, remaining),
+         do: decode_map(count - 1, rest, Map.put_new(acc, key, value), depth, remaining)
   end
 
   defp decode_map(_count, _bytes, _acc, _depth, _remaining), do: {:error, :invalid_map}

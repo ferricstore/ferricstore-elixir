@@ -245,7 +245,7 @@ defmodule FerricStore.SDK.Flow do
 
     For work that takes longer than a lease, such as encoding a video. Claim with a short
     lease, so that a crash is noticed soon, and call this now and then while you work: every
-    10 seconds for a lease of 30. The workers of this SDK do not do it for you.
+    10 seconds for a lease of 30. The workers of this SDK do it by themselves.
 
       * `:id`, `:lease_token`, `:fencing_token` - from the claim. Required.
       * `:partition_key` - the partition of the Flow.

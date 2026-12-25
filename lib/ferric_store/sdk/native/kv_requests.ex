@@ -1,9 +1,8 @@
 defmodule FerricStore.SDK.Native.KVRequests do
   @moduledoc false
 
-  alias FerricStore.Protocol
+  alias FerricStore.{BlockingBudget, Protocol, RequestContext, RequestLimits, RouteKey}
   alias FerricStore.Protocol.Opcodes
-  alias FerricStore.{BlockingBudget, RequestContext, RequestLimits, RouteKey}
 
   alias FerricStore.SDK.Native.{
     CoordinatorCall,

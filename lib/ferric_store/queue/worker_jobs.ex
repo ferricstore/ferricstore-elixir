@@ -5,7 +5,8 @@ defmodule FerricStore.Queue.WorkerJobs do
   # fail or release the jobs whose handler says so, and return the others for
   # the worker to complete together.
 
-  alias FerricStore.{FailureFormatter, Queue}
+  alias FerricStore.{FailureFormatter, Queue, Types}
+  alias FerricStore.Flow.WorkerLog
   alias FerricStore.Queue.{WorkerBatch, WorkerDrain, WorkerPush}
 
   @spec run(map(), [map()]) :: {[tuple()], WorkerDrain.t() | nil}
@@ -22,10 +23,18 @@ defmodule FerricStore.Queue.WorkerJobs do
   def complete_drained(_state, drain, []), do: {drain, []}
 
   def complete_drained(state, drain, completed) do
-    case Queue.complete_many(state.queue, completed, state.complete_opts) do
+    case complete(state, completed) do
       {:error, reason} -> {WorkerDrain.keep_error(drain, reason), completed}
       _completed -> {drain, []}
     end
+  end
+
+  @doc "Completes the jobs whose handlers are done, and logs those that the server refused."
+  @spec complete(map(), [tuple()]) :: term()
+  def complete(state, completed) do
+    state.queue
+    |> Queue.complete_many(completed, state.complete_opts)
+    |> WorkerLog.all_settled(completed)
   end
 
   # Whether a handler's answer hands its job back: `{:release, opts}`.
@@ -40,6 +49,8 @@ defmodule FerricStore.Queue.WorkerJobs do
       client: state.queue.client,
       concurrency: state.concurrency,
       supervisor: state.task_supervisor,
+      lease_ms: state.lease_ms,
+      shutdown: state.shutdown,
       handle: &handle(state.handler, &1),
       settle: nil,
       exit: &{:fail, &1, "handler exit: #{inspect(&2)}"},
@@ -50,7 +61,7 @@ defmodule FerricStore.Queue.WorkerJobs do
   defp handle(handler, job) do
     case handler.(job) do
       {:error, reason} ->
-        {:fail, job, FailureFormatter.inspect_term(reason)}
+        {:fail, job, FailureFormatter.reason(reason)}
 
       answer ->
         case release_opts(answer) do
@@ -67,12 +78,12 @@ defmodule FerricStore.Queue.WorkerJobs do
   defp settle(_queue, {:ok, job}), do: [WorkerDrain.lease(job)]
 
   defp settle(queue, {:fail, job, reason}) do
-    _ = Queue.fail(queue, job, error: reason)
+    queue |> Queue.fail(job, error: reason) |> WorkerLog.settled(Types.get(job, :id))
     []
   end
 
   defp settle(queue, {:release, job, opts}) do
-    _ = Queue.release(queue, job, opts)
+    queue |> Queue.release(job, opts) |> WorkerLog.settled(Types.get(job, :id))
     []
   end
 end
