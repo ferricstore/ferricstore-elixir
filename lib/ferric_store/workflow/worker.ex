@@ -110,9 +110,9 @@ defmodule FerricStore.Workflow.Worker do
   use GenServer
 
   alias FerricStore.{FailureFormatter, Types, Workflow}
-  alias FerricStore.Flow.{ClaimPreference, LeaseKeeper, WorkerClaim}
+  alias FerricStore.Flow.LeaseKeeper
   alias FerricStore.Queue.{WorkerBatch, WorkerDrain}
-  alias FerricStore.Workflow.Outcome
+  alias FerricStore.Workflow.{Outcome, WorkerPoll}
 
   @default_batch_size 16
   @default_poll_interval 50
@@ -145,10 +145,11 @@ defmodule FerricStore.Workflow.Worker do
       unless given.
     * `:claim_opts` - more options for each claim, as in `FerricStore.Workflow.claim/3`, such
       as `partition_key: :any` for Flows that have a partition. `:prefer_partitions` may also
-      be a function without arguments, which is asked before each claim. With several
-      states, `:block_ms` makes the others wait too, since they are asked in turn; and it
-      can hold up other calls of the same client, so give such a worker its own.
-
+      be a function without arguments, which is asked before each claim. With
+      `block_ms: 5_000` the server holds the question for up to five seconds when no state
+      has work, and answers as soon as one has, so that work starts at once and an idle
+      worker asks seldom. One claim waits for all states, up to 64 pairs of a state and a
+      partition; a worker of more looks each `:poll_interval`.
     * `:lease_renewal` - `false` lets the leases end `:lease_ms` after the claim, `true`
       unless given. See [The lease of a Flow](#module-the-lease-of-a-flow).
     * `:drain_timeout` - how long running handlers may go on when the worker is stopped by
@@ -271,52 +272,43 @@ defmodule FerricStore.Workflow.Worker do
     %{state | drained: true}
   end
 
-  # Every state is claimed each cycle, so a busy state cannot starve the rest.
-  # A drain ends the cycle where it is.
+  # A drain ends the round where it is.
   defp poll_states(state) do
-    Enum.reduce_while(state.states, false, fn flow_state, worked? ->
-      with nil <- WorkerDrain.pending(state.shutdown),
-           {claimed?, nil} <- poll_state(state, flow_state) do
-        {:cont, worked? or claimed?}
-      else
-        {:refused, error} -> {:halt, {:refused, error}}
-        {_claimed?, drain} -> {:halt, {:drained, drain}}
-        drain -> {:halt, {:drained, drain}}
-      end
+    state
+    |> WorkerPoll.claims()
+    |> Enum.reduce_while(false, fn
+      # Only a round without work waits for some.
+      {:all, _claim}, true ->
+        {:halt, true}
+
+      {asked, claim}, worked? ->
+        with nil <- WorkerDrain.pending(state.shutdown),
+             {claimed?, nil} <- work_on(claim.(), asked, state) do
+          {:cont, worked? or claimed?}
+        else
+          {:refused, error} -> {:halt, {:refused, error}}
+          {_claimed?, drain} -> {:halt, {:drained, drain}}
+          drain -> {:halt, {:drained, drain}}
+        end
     end)
   end
 
-  defp poll_state(state, flow_state) do
-    claim_opts =
-      state.claim_opts
-      |> Keyword.put_new(:limit, state.batch_size)
-      |> Keyword.put(:include_state, true)
-      |> ClaimPreference.ask()
+  defp work_on([], _asked, _state), do: {false, nil}
+  defp work_on({:refused, _error} = refused, _asked, _state), do: refused
 
-    source = "#{state.workflow.type}/#{flow_state}"
-
-    case WorkerClaim.run(claim_opts, source, &Workflow.claim(state.workflow, flow_state, &1)) do
-      jobs when is_list(jobs) and jobs != [] ->
-        {_results, drain} = WorkerBatch.run(jobs, plan(state, flow_state))
-        {true, drain}
-
-      {:error, error} ->
-        # It would be refused again on every poll.
-        if ClaimPreference.refused?(error, claim_opts), do: {:refused, error}, else: {false, nil}
-
-      _empty ->
-        {false, nil}
-    end
+  defp work_on(jobs, asked, state) do
+    {_results, drain} = WorkerBatch.run(jobs, plan(state, asked))
+    {true, drain}
   end
 
-  defp plan(%{workflow: workflow} = state, flow_state) do
+  defp plan(%{workflow: workflow} = state, asked) do
     %{
       client: workflow.client,
       concurrency: state.concurrency,
       supervisor: state.task_supervisor,
       lease_ms: state.lease_ms,
       shutdown: state.shutdown,
-      handle: &handle(state.handlers, flow_state, &1),
+      handle: &handle(state.handlers, asked, &1),
       settle: &Outcome.apply(workflow, &1, &2),
       exit: &Outcome.fail(workflow, &1, "handler exit: #{inspect(&2)}"),
       take_back: fn -> [] end

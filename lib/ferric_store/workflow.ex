@@ -172,17 +172,22 @@ defmodule FerricStore.Workflow do
   def claim(%__MODULE__{} = workflow, state, opts \\ []) do
     with_flow_options(
       :claim_due,
-      [
-        state: state,
-        worker: workflow.worker,
-        lease_ms: workflow.lease_ms,
-        include_record: true,
-        payload: true,
-        codec: workflow.codec
-      ],
+      [{:state, state} | claim_defaults(workflow)],
       opts,
       &Flow.claim_due(workflow.client, workflow.type, &1)
     )
+  end
+
+  @doc false
+  @spec claim_defaults(t()) :: keyword()
+  def claim_defaults(%__MODULE__{} = workflow) do
+    [
+      worker: workflow.worker,
+      lease_ms: workflow.lease_ms,
+      include_record: true,
+      payload: true,
+      codec: workflow.codec
+    ]
   end
 
   @doc """

@@ -215,6 +215,9 @@ defmodule FerricStore.Queue.Worker do
   for every job on a server that cannot release, which is any before ferricstore2 0.2.11
   and FerricStore.
 
+  A worker that waits at the server with `:block_ms` hears of the drain when that wait ends,
+  so this may take that much longer.
+
   In push mode a batch that the server claims at the moment of the drain is not sent any
   more, so its jobs wait for their lease too.
 

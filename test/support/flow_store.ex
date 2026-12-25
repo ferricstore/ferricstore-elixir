@@ -41,6 +41,8 @@ defmodule FerricStore.Test.FlowStore do
   # What another worker does once the lease ran out.
   def steal(store, id), do: GenServer.call(store, {:steal, id})
 
+  def add(store, id, state), do: GenServer.call(store, {:add, id, state})
+
   @impl true
   def init({owner, flows}) do
     flows = Map.new(flows, fn {id, state} -> {id, waiting(state)} end)
@@ -84,6 +86,9 @@ defmodule FerricStore.Test.FlowStore do
   def handle_call({:limit, running}, _from, state),
     do: {:reply, :ok, %{state | limit: running}}
 
+  def handle_call({:add, id, flow_state}, _from, state),
+    do: {:reply, :ok, put_in(state.flows[id], waiting(flow_state))}
+
   def handle_call({:flow, id}, _from, state), do: {:reply, state.flows[id], state}
 
   def handle_call({:calls, command}, _from, state),
@@ -99,7 +104,8 @@ defmodule FerricStore.Test.FlowStore do
        when is_integer(limit) and asked > limit,
        do: {limit_refusal(asked, limit), state}
 
-  defp answer(:claim_due, %{"state" => asked} = payload, state) do
+  defp answer(:claim_due, payload, state) do
+    asked = payload["states"] || [payload["state"]]
     running = Enum.count(state.flows, fn {_id, flow} -> flow.state == "running" end)
 
     if state.limit && running + payload["limit"] > state.limit,
@@ -153,7 +159,7 @@ defmodule FerricStore.Test.FlowStore do
 
     Enum.map_reduce(Enum.take(due, payload["limit"]), state, fn id, state ->
       flow = state.flows[id]
-      from = flow.from || asked
+      from = flow.from || flow.state
       fence = flow.fence + 1
       state = put_in(state.flows[id], %{state: "running", from: from, fence: fence})
       send(state.owner, {:flow, :claimed, id})
@@ -200,7 +206,7 @@ defmodule FerricStore.Test.FlowStore do
   defp waiting(state), do: %{state: state, from: nil, fence: 0}
 
   defp claimable?(%{expired: true}, _asked), do: true
-  defp claimable?(flow, asked), do: flow.state == asked
+  defp claimable?(flow, asked), do: flow.state in asked
 
   defp claim(id, from, fence) do
     %{
