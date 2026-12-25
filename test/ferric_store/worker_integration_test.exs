@@ -104,7 +104,7 @@ defmodule FerricStore.WorkerIntegrationTest do
   # A worker dies with an order in "ship". The next claim is for "charge", and brings the
   # order all the same.
   test "a crashed Flow goes on in the state it was in", %{client: client, type: type} do
-    workflow = Workflow.new(client, type, initial_state: "ship", lease_ms: 50)
+    workflow = Workflow.new(client, type, initial_state: "ship")
     test_pid = self()
 
     handler = fn state ->
@@ -115,7 +115,7 @@ defmodule FerricStore.WorkerIntegrationTest do
     end
 
     die = fn ->
-      assert [_job] = Workflow.claim(workflow, "ship")
+      assert [_job] = Workflow.claim(workflow, "ship", lease_ms: 50)
       Process.sleep(200)
     end
 
