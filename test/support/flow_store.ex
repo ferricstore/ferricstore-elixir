@@ -227,7 +227,12 @@ defmodule FerricStore.Test.FlowStore do
       flow = state.flows[id]
       from = flow.from || flow.state
       fence = flow.fence + 1
-      updated = %{flow | state: "running", from: from, fence: fence}
+
+      updated =
+        flow
+        |> Map.delete(:expired)
+        |> Map.merge(%{state: "running", from: from, fence: fence})
+
       state = put_in(state.flows[id], updated)
       send(state.owner, {:flow, :claimed, id})
       {claim(id, from, fence, updated, state), state}
