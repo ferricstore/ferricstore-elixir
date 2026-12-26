@@ -91,7 +91,7 @@ defmodule FerricStore.FlowRouting do
       command == "FLOW.VALUE.MGET" ->
         value_mget_payload_route(payload, budget)
 
-      field_present?(payload, "partition_key") ->
+      field_non_nil?(payload, "partition_key") ->
         payload |> field("partition_key") |> RouteSource.logical_partition()
 
       field_present?(payload, "partition_keys") ->
@@ -127,7 +127,7 @@ defmodule FerricStore.FlowRouting do
 
   defp claim_payload_route(payload, budget) do
     cond do
-      field_present?(payload, "partition_key") ->
+      field_non_nil?(payload, "partition_key") ->
         payload |> field("partition_key") |> RouteSource.claim_partition()
 
       field_present?(payload, "partition_keys") ->
@@ -139,7 +139,7 @@ defmodule FerricStore.FlowRouting do
   end
 
   defp shared_partition_payload_route(payload) do
-    if field_present?(payload, "partition_key") do
+    if field_non_nil?(payload, "partition_key") do
       payload |> field("partition_key") |> RouteSource.logical_partition()
     else
       :none
@@ -166,6 +166,8 @@ defmodule FerricStore.FlowRouting do
   rescue
     ArgumentError -> nil
   end
+
+  defp field_non_nil?(map, name), do: not is_nil(field(map, name))
 
   defp field_present?(map, name) do
     Map.has_key?(map, name) or

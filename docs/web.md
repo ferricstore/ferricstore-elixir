@@ -135,7 +135,9 @@ end
 ```
 
 This worker shares the client of the web application, and asks for work every 50 milliseconds. To let it wait at the server in
-place of that, add `claim_opts: [block_ms: 5_000]`; see [Queues](queues.md#wait-for-work-without-asking-again-and-again).
+place of that, add `claim_opts: [block_ms: 5_000]` — over native TCP (`ferric://`/`ferrics://`) or HTTP/2 it can share the same
+client, while over HTTP/1.1 (`http2: false`, default 1 concurrent request per connection) raise `:max_connections`, enable
+`http2: true`, or use a dedicated client; see [Queues](queues.md#wait-for-work-without-asking-again-and-again).
 
 When the application stops, it finishes what runs and hands back the rest; see [Production](production.md#stop-without-losing-time).
 

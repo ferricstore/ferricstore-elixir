@@ -68,6 +68,23 @@ defmodule FerricStore.WorkerSettlementTest do
       assert [%{"error" => "{:smtp, 550}"} | _more] = FlowStore.calls(store, :retry)
       assert FlowStore.calls(store, :fail) == []
     end
+
+    test "of a workflow worker retry whose payload is also unstorable fails the Flow cleanly" do
+      assert %{"error" => @unstorable, "lease_token" => "lease-1"} =
+               workflow_failure({:retry, error: {:smtp, 550}, payload: %{not_raw: true}})
+    end
+
+    test "of a workflow worker retry with unstorable payload preserves explicit tokens when failing" do
+      tokens = [lease_token: "fresh", fencing_token: 9, partition_key: "p2"]
+
+      assert %{
+               "error" => @unstorable,
+               "lease_token" => "fresh",
+               "fencing_token" => 9,
+               "partition_key" => "p2"
+             } =
+               workflow_failure({:retry, [{:error, {:smtp, 550}}, {:payload, %{a: 1}} | tokens]})
+    end
   end
 
   test "a queue worker stores a reason that is text as it is" do

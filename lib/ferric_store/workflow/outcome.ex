@@ -13,22 +13,47 @@ defmodule FerricStore.Workflow.Outcome do
 
   @spec apply(Workflow.t(), map(), term()) :: term()
   def apply(workflow, job, outcome) do
-    answer = settle(workflow, job, outcome)
-
-    answer =
-      case CodecError.unstorable(answer) do
-        nil -> answer
-        unstorable -> settle(workflow, job, storable(outcome, unstorable))
-      end
-
-    WorkerLog.settled(answer, Types.get(job, :id))
+    workflow
+    |> settle(job, outcome)
+    |> recover_unstorable(workflow, job, outcome)
+    |> WorkerLog.settled(Types.get(job, :id))
   end
 
   @spec fail(Workflow.t(), map(), term()) :: term()
   def fail(workflow, job, reason), do: apply(workflow, job, {:fail, reason})
 
+  defp recover_unstorable(answer, workflow, job, outcome) do
+    case CodecError.unstorable(answer) do
+      nil -> answer
+      unstorable -> settle_storable(workflow, job, storable(outcome, unstorable), unstorable)
+    end
+  end
+
+  defp settle_storable(workflow, job, {:retry, opts} = retry, unstorable) do
+    next = settle(workflow, job, retry)
+
+    if CodecError.unstorable(next),
+      do: settle(workflow, job, failure(unstorable, opts)),
+      else: next
+  end
+
+  defp settle_storable(workflow, job, fallback, _unstorable),
+    do: settle(workflow, job, fallback)
+
   # A handler that asks for another try gets it, whatever its reason looks like.
   defp storable({:retry, opts}, unstorable) do
+    if Keyword.keyword?(opts) do
+      retry_or_fail(opts, unstorable)
+    else
+      {:fail, unstorable}
+    end
+  end
+
+  defp storable({:release, opts}, unstorable), do: failure(unstorable, opts)
+  defp storable({_kind, _value, opts}, unstorable), do: failure(unstorable, opts)
+  defp storable(_no_options, unstorable), do: {:fail, unstorable}
+
+  defp retry_or_fail(opts, unstorable) do
     case Keyword.fetch(opts, :error) do
       {:ok, reason} when not is_binary(reason) ->
         {:retry, Keyword.put(opts, :error, FailureFormatter.inspect_term(reason))}
@@ -38,11 +63,11 @@ defmodule FerricStore.Workflow.Outcome do
     end
   end
 
-  defp storable({:release, opts}, unstorable), do: failure(unstorable, opts)
-  defp storable({_kind, _value, opts}, unstorable), do: failure(unstorable, opts)
-  defp storable(_no_options, unstorable), do: {:fail, unstorable}
-
-  defp failure(unstorable, opts), do: {:fail, unstorable, Keyword.take(opts, @tokens)}
+  defp failure(unstorable, opts) do
+    if Keyword.keyword?(opts),
+      do: {:fail, unstorable, Keyword.take(opts, @tokens)},
+      else: {:fail, unstorable}
+  end
 
   defp settle(workflow, job, :complete),
     do: Workflow.complete(workflow, Types.get(job, :id), lease_opts(job))

@@ -763,6 +763,35 @@ defmodule FerricStore.Flow.DurableStepTest do
     refute_receive {:request, _opcode, _route, _payload, _opts}
   end
 
+  test "advance and step omit partition_key when the claimed job has none" do
+    unpartitioned = Map.put(claimed_job(), "partition_key", nil)
+    extended = unpartitioned |> Map.put("state", "running") |> Map.put("value_refs", %{})
+
+    {:ok, client} =
+      ScriptedClient.start_link(self(), [
+        {:ok, extended},
+        {:ok, ["flow-1", nil, "lease-2", 8]}
+      ])
+
+    assert {refreshed, "ok"} =
+             Flow.step(client, unpartitioned,
+               name: @step_name,
+               run: fn -> "ok" end,
+               to_state: "schedule_warning"
+             )
+
+    assert refreshed["partition_key"] == nil
+    assert refreshed["lease_token"] == "lease-2"
+
+    assert_receive {:request, extend_opcode, _route, extend_payload, []}
+    assert extend_opcode == Opcodes.flow_extend_lease()
+    refute Map.has_key?(extend_payload, "partition_key")
+
+    assert_receive {:request, continue_opcode, _route, continue_payload, []}
+    assert continue_opcode == Opcodes.flow_step_continue()
+    refute Map.has_key?(continue_payload, "partition_key")
+  end
+
   defp claimed_job do
     %{
       "id" => "flow-1",

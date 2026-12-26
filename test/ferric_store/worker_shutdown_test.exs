@@ -5,6 +5,7 @@ defmodule FerricStore.WorkerShutdownTest do
 
   alias FerricStore.{Queue, Workflow}
   alias FerricStore.Queue.Worker, as: QueueWorker
+  alias FerricStore.Queue.WorkerDrain
   alias FerricStore.Test.FlowStore
   alias FerricStore.Workflow.Worker, as: WorkflowWorker
 
@@ -66,10 +67,18 @@ defmodule FerricStore.WorkerShutdownTest do
               {[], 35_000},
               {[drain_timeout: 1_000], 11_000},
               {[drain_timeout: 1_000, claim_opts: [block_ms: 2_000]], 13_000},
+              {[drain_timeout: 1_000, claim_opts: :invalid], 11_000},
+              {[drain_timeout: 1_000, claim_opts: nil], 11_000},
+              {[drain_timeout: 1_000, claim_opts: %{block_ms: 2_000}], 11_000},
+              {[drain_timeout: 1_000, claim_opts: [block_ms: "2000"]], 11_000},
+              {[drain_timeout: 1_000, claim_opts: [block_ms: :infinity]], 11_000},
+              {[drain_timeout: 1_000, claim_opts: [block_ms: -5_000]], 11_000},
               {[drain_timeout: :infinity], :infinity}
             ] do
           assert module(context).child_spec(opts).shutdown == shutdown
         end
+
+        assert WorkerDrain.child_shutdown(:not_a_list) == :infinity
       end
 
       test "refuses a time that is none", context do

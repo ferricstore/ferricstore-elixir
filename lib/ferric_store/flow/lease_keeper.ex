@@ -15,12 +15,10 @@ defmodule FerricStore.Flow.LeaseKeeper do
 
   require Logger
 
-  alias FerricStore.Flow.DurableStepClaim
-  alias FerricStore.{Result, Types}
-  alias FerricStore.SDK.Flow, as: NativeFlow
+  alias FerricStore.Flow.{DurableStepClaim, LeaseExtender}
+  alias FerricStore.Types
 
   @renewals 3
-  @at_once 16
   @longest_turn_ms :timer.hours(8)
   @refusals_of_lost 2
   # What the server gives to a step that names no lease.
@@ -47,7 +45,7 @@ defmodule FerricStore.Flow.LeaseKeeper do
   @spec hold([map()], pid(), pos_integer() | nil) :: t()
   def hold(jobs, client, lease_ms) when jobs != [] and is_integer(lease_ms) do
     owner = self()
-    flags = :atomics.new(length(jobs), signed: false)
+    flags = :atomics.new(length(jobs) + 1, signed: false)
 
     held =
       jobs |> Enum.map(&DurableStepClaim.credentials/1) |> Enum.with_index() |> Map.new(&flip/1)
@@ -62,7 +60,8 @@ defmodule FerricStore.Flow.LeaseKeeper do
           flags: flags,
           held: held,
           moved: MapSet.new(),
-          refusals: %{}
+          refusals: %{},
+          turns: %{}
         })
       end)
 
@@ -75,9 +74,18 @@ defmodule FerricStore.Flow.LeaseKeeper do
   @spec release(t()) :: :ok
   def release(%__MODULE__{keeper: nil}), do: :ok
 
-  def release(%__MODULE__{keeper: keeper}) do
+  def release(%__MODULE__{keeper: keeper, flags: flags}) do
+    if flags, do: :atomics.put(flags, :atomics.info(flags).size, 1)
+    ref = Process.monitor(keeper)
     send(keeper, :release)
-    :ok
+
+    receive do
+      {:DOWN, ^ref, :process, ^keeper, _reason} -> :ok
+    after
+      500 ->
+        Process.demonitor(ref, [:flush])
+        :ok
+    end
   end
 
   @spec lost?(t(), non_neg_integer()) :: boolean()
@@ -100,7 +108,7 @@ defmodule FerricStore.Flow.LeaseKeeper do
   @spec leased(map(), pos_integer() | nil) :: :ok
   def leased(job, lease_ms) do
     with %{id: id} = carried <- Process.get(@carried), ^id <- Types.get(job, :id) do
-      tell(carried.leases.keeper, {:leased, lease_ms || @step_lease_ms})
+      tell(carried.leases.keeper, {:leased, carried.index, lease_ms || @step_lease_ms})
     end
 
     :ok
@@ -138,8 +146,15 @@ defmodule FerricStore.Flow.LeaseKeeper do
         state = %{state | held: Map.put(state.held, index, job)}
         keep(%{state | moved: MapSet.put(state.moved, index)}, due)
 
-      {:leased, lease_ms} ->
-        keep(state, min(due, now_ms() + turn(lease_ms)))
+      {:leased, index, lease_ms} ->
+        step_every = turn(lease_ms)
+
+        turns =
+          if step_every < state.every,
+            do: Map.put(state.turns, index, step_every),
+            else: Map.delete(state.turns, index)
+
+        keep(%{state | turns: turns}, min(due, now_ms() + step_every))
 
       :release ->
         :ok
@@ -149,39 +164,30 @@ defmodule FerricStore.Flow.LeaseKeeper do
     after
       max(due - now_ms(), 0) ->
         turn = now_ms()
-        state |> extend_all() |> keep(turn + state.every)
+        state = extend_all(state)
+        keep(state, turn + next_every(state))
     end
   end
 
   defp extend_all(state) do
     held = Enum.filter(state.held, fn {index, _job} -> flag(state, index) == 0 end)
 
-    held
-    |> Task.async_stream(fn {index, job} -> {index, job, extend(state, job)} end,
-      max_concurrency: @at_once,
-      ordered: false,
-      timeout: :infinity
-    )
-    |> Enum.reduce(state, fn {:ok, answer}, state -> answered(state, answer) end)
+    state.client
+    |> LeaseExtender.extend_all(state.lease_ms, state.flags, held, &gone?/1)
+    |> Enum.reduce(state, &answered(&2, &1))
   end
 
-  defp extend(state, job) do
-    payload = Map.merge(job, %{"lease_ms" => state.lease_ms, "return" => "OK_ON_SUCCESS"})
+  defp answered(state, {index, %{"lease_token" => token}, :ok}) do
+    turns =
+      case state.held do
+        %{^index => %{"lease_token" => ^token}} -> Map.delete(state.turns, index)
+        _moved -> state.turns
+      end
 
-    case NativeFlow.extend_lease(state.client, payload) do
-      {:ok, _extended} ->
-        :ok
-
-      {:error, reason} ->
-        {:error, %{message: message}} = Result.error(reason)
-        if gone?(message), do: {:refused, message}, else: :failed
-    end
+    %{state | refusals: Map.delete(state.refusals, index), turns: turns}
   end
 
-  defp answered(state, {index, _job, :ok}),
-    do: %{state | refusals: Map.delete(state.refusals, index)}
-
-  defp answered(state, {_index, _job, :failed}), do: state
+  defp answered(state, {_index, _job, result}) when result in [:failed, :settled], do: state
 
   defp answered(state, {index, %{"lease_token" => token} = job, {:refused, message}}) do
     refusals =
@@ -205,6 +211,14 @@ defmodule FerricStore.Flow.LeaseKeeper do
           "another one may have it: #{message}"
       )
     end
+  end
+
+  defp next_every(%{every: every, turns: turns}) when map_size(turns) == 0, do: every
+
+  defp next_every(state) do
+    Enum.reduce(state.turns, state.every, fn {index, every}, shortest ->
+      if flag(state, index) == 0, do: min(shortest, every), else: shortest
+    end)
   end
 
   defp turn(lease_ms), do: lease_ms |> div(@renewals) |> max(1) |> min(@longest_turn_ms)

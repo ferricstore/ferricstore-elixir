@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+- Fixed `LeaseKeeper` and `DurableStepClaim.credentials/1` omitting `"partition_key"` when a
+  claimed Flow has no partition (`nil` or `""`), and updated `FlowRouting` to treat `nil`
+  `"partition_key"` in Flow payloads as absent while still rejecting invalid non-binary values.
+  Previously, every lease renewal for unpartitioned Flows silently failed locally in `FlowRouting`.
+- Fixed `LeaseKeeper` renewal bursts on low-concurrency clients (such as HTTP/1.1 with default
+  `max_concurrent_requests: 1`) by capping renewal concurrency to the client's admission limit,
+  retrying transient `:client_backpressure`, and stopping cleanly on release. Clarified in the
+  guides and `Flow.claim_due/3` docs that sharing a client with blocking workers works natively
+  over native TCP and HTTP/2, whereas HTTP/1.1 requires `max_connections > 1`, `http2: true`, or a
+  dedicated client.
+- Fixed `ConnectionDiscardedResponse.grace_timeout/2` and `WaitingLanes.wait_ms/1` so cancelling a
+  blocking call with `timeout: :infinity` honors `server_wait` instead of falling back to the 5s
+  grace period, and timing out or cancelling an indefinite `BLOCK 0` wait does not tear down the
+  shared native connection and fail unrelated callers.
+- Fixed `LeaseKeeper` per-job renewal intervals so a transient renewal failure after a
+  `Workflow.step/3` with a shorter lease retries at the shortened interval instead of falling back
+  to the worker's longer interval.
+- Fixed `Codec.JSON.encode/1` to preserve `Jason.Encode.key/2` atom-key semantics (encoding
+  `%{nil => 1}` as `{"nil":1}` rather than `{"":1}`) and sort mixed atom/string keys
+  deterministically.
+- Fixed `Workflow.Worker` multi-state `:all` claims missing `"run_state"` so they release cleanly
+  instead of attempting an invalid `FLOW.transition(to_state: :all)`.
+- Fixed `Workflow.Outcome.apply/3` so a `{:retry, opts}` whose secondary codec-encoded fields
+  (such as `:payload`) are also unstorable falls back to failing the Flow cleanly rather than
+  leaving the job unsettled.
+- Scoped duplicate map-key tolerance (`first_wins`) in `Protocol.ValueCodec` to non-`STATUS_OK`
+  error frames in `Protocol.ResponseDecoder`, restoring strict duplicate-key rejection on
+  `Protocol.decode_value/1` and normal `STATUS_OK` maps.
+- Fixed `BlockingBudget` so `FETCH_OR_COMPUTE` with `ttl_ms: 0` is not treated as an infinite wait
+  and positional or option-value arguments named `"block"` on `FLOW.CLAIM_DUE` /
+  `FLOW.SCHEDULE.FIRE_DUE` are not misread as `BLOCK <ms>`.
+- Hardened `WorkerDrain.child_shutdown/1` against non-keyword `:claim_opts` and non-integer
+  `:block_ms`, and extended `WorkerClaim.limited?/1` to match `"GOVERNANCE_LIMIT_EXCEEDED"` in
+  string and HTTP error responses (including compact `WorkerPull.fused/3` refusals).
+
 ## 0.22.0 - 2026-12-26
 
 - Fixed `FerricStore.Workflow.Worker`, which ran the handler of the wrong state after a crash.
@@ -23,8 +60,9 @@
 - A workflow worker of several states with `:block_ms` waits for all of them in one claim. Each state
   used to wait for the others.
 - Commands that wait at the server (`:block_ms`, `BLPOP`, `XREAD` with `BLOCK`, `fetch_or_compute/4`)
-  no longer hold up other calls of the same client, so a worker needs no client of its own any more.
-  They get their waiting time on top of the `:timeout`.
+  no longer hold up other calls of the same client over native TCP and HTTP/2 (over HTTP/1.1,
+  which defaults to 1 concurrent request per connection, raise `:max_connections`, enable
+  `http2: true`, or use a dedicated client). They get their waiting time on top of the `:timeout`.
 - **Changed:** the server's clock counts for single commands. The SDK no longer sends the time of this
   machine unless you set `:now_ms` or `:run_at_ms`, so a wrong clock no longer delays new work.
   `create_many/3`, `complete_many/3` and `complete_and_claim/4` still send it.

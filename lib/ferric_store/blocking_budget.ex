@@ -35,7 +35,7 @@ defmodule FerricStore.BlockingBudget do
     do: command_exec_budget(payload, depth)
 
   defp request_budget(@fetch_or_compute_opcode, payload, _depth),
-    do: field_budget(payload, "ttl_ms")
+    do: positive_field_budget(payload, "ttl_ms")
 
   defp request_budget(opcode, payload, _depth) when opcode in @claim_opcodes,
     do: for_claim(payload)
@@ -46,6 +46,11 @@ defmodule FerricStore.BlockingBudget do
     do: payload |> Types.get(field) |> Command.duration_budget(1)
 
   defp field_budget(_payload, _field), do: {:extend, 0}
+
+  defp positive_field_budget(payload, field) when is_map(payload) and not is_struct(payload),
+    do: payload |> Types.get(field) |> Command.positive_duration_budget(1)
+
+  defp positive_field_budget(_payload, _field), do: {:extend, 0}
 
   defp command_exec_budget(payload, depth) when is_map(payload) do
     command = Types.get(payload, "command")

@@ -5,6 +5,7 @@ defmodule FerricStore.SDK.Native.ConnectionResponseRuntimeTest do
 
   alias FerricStore.SDK.Native.{
     Codec,
+    ConnectionDiscardedResponse,
     ConnectionInfoRuntime,
     ConnectionRequest,
     ConnectionResponseRuntime
@@ -578,6 +579,41 @@ defmodule FerricStore.SDK.Native.ConnectionResponseRuntimeTest do
              ConnectionInfoRuntime.handle({:request_timeout, 53, timeout_token}, state)
 
     refute_receive {:ferricstore_connection_response, _connection, ^tag, _result}
+  end
+
+  test "discarded response honors server_wait when timeout is :infinity and allows :infinity wait" do
+    tag = make_ref()
+    target = {:message, self(), tag}
+
+    infinite_timeout_pending =
+      pending(target,
+        phase: :sent,
+        timeout: :infinity,
+        server_wait: 30_000,
+        deadline: :infinity
+      )
+
+    state = response_state(%{61 => infinite_timeout_pending})
+    discarded_state = ConnectionDiscardedResponse.abandon(state, 61, infinite_timeout_pending)
+    discarded = discarded_state.pending[61]
+
+    assert discarded.phase == :discarding
+    assert is_reference(discarded.timer)
+    remaining = Process.read_timer(discarded.timer)
+    assert is_integer(remaining) and remaining > 30_000
+    Process.cancel_timer(discarded.timer)
+
+    infinite_wait_pending =
+      pending(target,
+        phase: :sent,
+        timeout: 50,
+        server_wait: :infinity
+      )
+
+    state = response_state(%{62 => infinite_wait_pending})
+    discarded_state = ConnectionDiscardedResponse.timeout(state, 62, infinite_wait_pending)
+    assert_receive {:ferricstore_connection_response, _connection, ^tag, {:error, :timeout}}
+    assert %{phase: :discarding, timer: nil} = discarded_state.pending[62]
   end
 
   defp pending(target, overrides) do

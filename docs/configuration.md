@@ -124,7 +124,7 @@ repeat. The server learns of the limit too, and does not start on a request whos
 ## Connections and limits
 
 **One client serves the whole application.** Requests of all processes share its connections, and thousands a second fit through.
-Workers may share it too: a claim that waits at the server, with `:block_ms`, holds up no other request.
+Over native TCP (`ferric://`, `ferrics://`) and HTTP/2 (`http2: true`), workers may share it too: a claim that waits at the server, with `:block_ms`, holds up no other request. Over HTTP/1.1 (`http2: false`, the default for `http://` and `https://`), a client runs one request at a time per connection (`max_connections: 1`), so blocking workers need `max_connections` above 1, `http2: true`, or a dedicated client.
 
 | Option | Unless given | Above it |
 | --- | --- | --- |

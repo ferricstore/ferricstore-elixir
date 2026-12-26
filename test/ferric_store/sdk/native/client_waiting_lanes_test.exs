@@ -4,7 +4,7 @@ defmodule FerricStore.SDK.Native.ClientWaitingLanesTest do
   alias FerricStore.{Flow, SDK}
   alias FerricStore.SDK.Flow, as: SDKFlow
   alias FerricStore.SDK.Native.Client
-  alias FerricStore.Test.NativeServer
+  alias FerricStore.Test.{ClientRuntime, NativeServer}
 
   @first_lane 0x100000
   @claim FerricStore.Protocol.Opcodes.flow_claim_due()
@@ -128,6 +128,85 @@ defmodule FerricStore.SDK.Native.ClientWaitingLanesTest do
     others = for _call <- 1..2, do: Task.async(fn -> claim(client, block_ms: 500) end)
     assert {:error, %{raw: :timeout}} = claim(client, block_ms: 500, timeout: 50)
     assert Task.await_many(others) == [[], []]
+  end
+
+  test "cancelling a timeout: :infinity blocking call keeps the server_wait grace period" do
+    client = start(fn _request -> :noreply end)
+
+    request =
+      FerricStore.Client.async_native(
+        client,
+        @claim,
+        %{"type" => "email", "worker" => "w", "block_ms" => 30_000},
+        timeout: :infinity
+      )
+
+    assert_receive {:native_server_request, %{opcode: @claim, request_id: request_id}}, 1_000
+    connection = only_connection(client)
+    assert :ok = FerricStore.Client.cancel_async(request)
+
+    assert_eventually(fn ->
+      case :sys.get_state(connection).pending[request_id] do
+        %{phase: :discarding} -> true
+        _other -> false
+      end
+    end)
+
+    pending = :sys.get_state(connection).pending[request_id]
+    assert pending.server_wait == 30_000
+    assert is_reference(pending.timer)
+    remaining = Process.read_timer(pending.timer)
+    assert is_integer(remaining) and remaining > 25_000
+    assert Process.alive?(connection)
+    assert {:ok, "value"} = SDK.get(client, "key", timeout: 500)
+  end
+
+  test "timing out a BLOCK 0 call leaves the shared connection and other callers alive" do
+    client =
+      start(fn
+        %{opcode: @command} -> {:reply_after, 400, nil}
+        _request -> {:reply_after, 250, []}
+      end)
+
+    other = Task.async(fn -> claim(client, block_ms: 250) end)
+    assert_receive {:native_server_request, %{opcode: @claim}}, 1_000
+    connection = only_connection(client)
+
+    assert {:error, :timeout} = SDK.command(client, "BLPOP", ["jobs", "0"], timeout: 50)
+    assert_receive {:native_server_request, %{opcode: @command, request_id: blpop_id}}, 1_000
+
+    assert_eventually(fn ->
+      case :sys.get_state(connection).pending[blpop_id] do
+        %{phase: :discarding, server_wait: :infinity, timer: nil} -> true
+        _other -> false
+      end
+    end)
+
+    # Wait past the 50ms caller timeout: connection stays alive and other call completes.
+    assert Task.await(other, 2_000) == []
+    assert Process.alive?(connection)
+    assert {:ok, "value"} = SDK.get(client, "key", timeout: 500)
+
+    # When the delayed BLPOP reply arrives, the discarded entry and its lane are cleaned up.
+    assert_eventually(fn ->
+      not Map.has_key?(:sys.get_state(connection).pending, blpop_id)
+    end)
+  end
+
+  defp only_connection(client) do
+    ClientRuntime.state(client)
+    |> Map.fetch!(:connection_pool)
+    |> Map.fetch!(:connections)
+    |> Map.values()
+    |> then(fn [connection] -> connection end)
+  end
+
+  defp assert_eventually(check, tries \\ 200) do
+    cond do
+      check.() -> :ok
+      tries == 0 -> flunk("condition not met in time")
+      true -> Process.sleep(5) && assert_eventually(check, tries - 1)
+    end
   end
 
   defp claim(client, opts), do: Flow.claim_due(client, "email", [worker: "w"] ++ opts)

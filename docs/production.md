@@ -26,7 +26,9 @@ emails = FerricStore.Queue.new(client, "email", lease_ms: 60_000)
 
   * The producers and the workers are separate services, or at least separate supervisors.
   * One client for each application, under its supervisor. Not one for each request.
-    Workers share it.
+    Workers share it over native TCP (`ferric://`/`ferrics://`) and HTTP/2; over HTTP/1.1
+    (`http2: false`, default 1 concurrent request per connection), give blocking workers
+    `max_connections` above 1, `http2: true`, or a dedicated client.
   * The connection uses `ferrics://` or `https://`, and a user of its own; see
     [Sign in](configuration.md#sign-in).
   * The lease says how soon others take over from a worker that died; see [Size the lease](queues.md#size-the-lease).

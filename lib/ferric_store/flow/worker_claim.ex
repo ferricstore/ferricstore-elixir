@@ -39,7 +39,12 @@ defmodule FerricStore.Flow.WorkerClaim do
   @doc "Whether `error` says that no more Flows may run."
   @spec limited?(term()) :: boolean()
   def limited?(%Error{raw: %{"code" => @limit_refusal}}), do: true
-  def limited?(%Error{raw: message}) when is_binary(message), do: message =~ @limit_message
+  def limited?(%Error{raw: %{error_code: @limit_refusal}}), do: true
+  def limited?(%{error_code: @limit_refusal}), do: true
+
+  def limited?(%Error{raw: message}) when is_binary(message),
+    do: String.contains?(message, [@limit_refusal, @limit_message])
+
   def limited?(_error), do: false
 
   defp smaller(claim_opts, places, source, claim) do

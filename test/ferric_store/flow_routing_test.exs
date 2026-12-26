@@ -234,6 +234,48 @@ defmodule FerricStore.FlowRoutingTest do
              )
   end
 
+  test "nil partition_key falls back to auto-id or control routing while invalid values fail" do
+    id = "flow-unpartitioned"
+    expected = auto_route(id)
+
+    assert {:ok, ^expected} =
+             FlowRouting.resolve_payload(
+               Opcodes.flow_extend_lease(),
+               %{"id" => id, "partition_key" => nil},
+               []
+             )
+
+    assert {:ok, ^expected} =
+             FlowRouting.resolve_payload(
+               Opcodes.flow_complete(),
+               %{"id" => id, "partition_key" => nil},
+               []
+             )
+
+    assert :none =
+             FlowRouting.resolve_payload(
+               Opcodes.flow_claim_due(),
+               %{"partition_key" => nil},
+               []
+             )
+
+    assert :none =
+             FlowRouting.resolve_payload(
+               Opcodes.flow_complete_many(),
+               %{"partition_key" => nil, "items" => []},
+               []
+             )
+
+    for invalid <- [123, false, :invalid, []] do
+      assert {:error, {:invalid_route_key, ^invalid}} =
+               FlowRouting.resolve_payload(
+                 Opcodes.flow_extend_lease(),
+                 %{"id" => id, "partition_key" => invalid},
+                 []
+               )
+    end
+  end
+
   defp auto_route(id) do
     bucket = rem(:erlang.crc32(id), 256)
     {:slot, slot_for_tag("fa:#{bucket}")}

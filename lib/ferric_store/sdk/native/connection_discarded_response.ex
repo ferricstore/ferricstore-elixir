@@ -73,12 +73,7 @@ defmodule FerricStore.SDK.Native.ConnectionDiscardedResponse do
 
     {state, pending} = ConnectionDiscardedControlResponse.prepare_buffer(state, pending)
 
-    timer =
-      Process.send_after(
-        self(),
-        {:late_response_timeout, request_id, token},
-        grace_timeout(state, pending)
-      )
+    timer = schedule_grace_timer(state, pending, request_id, token)
 
     pending =
       Map.merge(pending, %{
@@ -134,10 +129,23 @@ defmodule FerricStore.SDK.Native.ConnectionDiscardedResponse do
   defp discard_phase(:decoding), do: :discarding_decoding
   defp discard_phase(_phase), do: :discarding
 
+  defp schedule_grace_timer(state, pending, request_id, token) do
+    case grace_timeout(state, pending) do
+      :infinity -> nil
+      ms -> Process.send_after(self(), {:late_response_timeout, request_id, token}, ms)
+    end
+  end
+
   # The server answers when its own wait is over, however short its caller's was.
+  defp grace_timeout(_state, %{server_wait: :infinity}), do: :infinity
+
   defp grace_timeout(_state, %{timeout: timeout, server_wait: server_wait})
-       when is_integer(timeout) and server_wait > 0,
+       when is_integer(timeout) and is_integer(server_wait) and server_wait > 0,
        do: timeout |> max(@grace_ms) |> Timeout.add_margin(server_wait)
+
+  defp grace_timeout(_state, %{server_wait: server_wait})
+       when is_integer(server_wait) and server_wait > 0,
+       do: Timeout.add_margin(@grace_ms, server_wait)
 
   defp grace_timeout(_state, %{timeout: timeout}) when is_integer(timeout) and timeout > 0,
     do: timeout

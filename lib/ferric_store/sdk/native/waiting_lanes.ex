@@ -37,10 +37,10 @@ defmodule FerricStore.SDK.Native.WaitingLanes do
 
   @doc """
   How long the server may take for a request beyond the time it takes for others.
-  A caller may give up on it earlier. A wait without end counts as none: it takes
-  an answer from others until its connection is closed.
+  A caller may give up on it earlier. `:infinity` means the server may wait until
+  another command unblocks it or the connection closes.
   """
-  @spec wait_ms(lane()) :: non_neg_integer()
-  def wait_ms({:waiting, _shared, wait}) when is_integer(wait), do: wait
+  @spec wait_ms(lane()) :: non_neg_integer() | :infinity
+  def wait_ms({:waiting, _shared, wait}) when is_integer(wait) or wait == :infinity, do: wait
   def wait_ms(_lane), do: 0
 end

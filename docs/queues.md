@@ -134,8 +134,10 @@ otherwise. With `claim_opts: [block_ms: 5_000]` the server holds the question un
 comes, up to five seconds. Work then starts at once, and an idle worker sends a request every
 five seconds in place of twenty a second.
 
-The worker can share its client with the rest of the application: a waiting claim holds up no other
-call.
+Over native TCP (`ferric://`, `ferrics://`) and HTTP/2 (`http2: true`), the worker can share its
+client with the rest of the application: a waiting claim holds up no other call. Over HTTP/1.1
+(`http2: false`, which defaults to one concurrent request per connection), give the client
+`max_connections` above 1, enable `http2: true`, or use a dedicated client for blocking workers.
 
 ```elixir
 {:ok, _worker} =
