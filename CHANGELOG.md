@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.0 - 2026-12-26
 
 - Fixed `FerricStore.Workflow.Worker`, which ran the handler of the wrong state after a crash.
   A claim for one state also brings Flows whose lease ran out in another one, and the worker ran
