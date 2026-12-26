@@ -581,7 +581,7 @@ defmodule FerricStore.SDK.Native.ConnectionResponseRuntimeTest do
     refute_receive {:ferricstore_connection_response, _connection, ^tag, _result}
   end
 
-  test "discarded response honors server_wait when timeout is :infinity and allows :infinity wait" do
+  test "discarded response honors server_wait when timeout is :infinity and drains on abandoned :infinity wait" do
     tag = make_ref()
     target = {:message, self(), tag}
 
@@ -593,7 +593,15 @@ defmodule FerricStore.SDK.Native.ConnectionResponseRuntimeTest do
         deadline: :infinity
       )
 
-    state = response_state(%{61 => infinite_timeout_pending})
+    state =
+      response_state(%{61 => infinite_timeout_pending})
+      |> Map.merge(%{
+        event_handler: self(),
+        drain: %{active: false, timeout: 5_000, timer: nil, token: nil},
+        heartbeat_timer: nil,
+        heartbeat_token: nil
+      })
+
     discarded_state = ConnectionDiscardedResponse.abandon(state, 61, infinite_timeout_pending)
     discarded = discarded_state.pending[61]
 
@@ -601,8 +609,11 @@ defmodule FerricStore.SDK.Native.ConnectionResponseRuntimeTest do
     assert is_reference(discarded.timer)
     remaining = Process.read_timer(discarded.timer)
     assert is_integer(remaining) and remaining > 30_000
+    refute discarded_state.drain.active
+    refute_received {:ferricstore_connection_retiring, _conn}
     Process.cancel_timer(discarded.timer)
 
+    # Solo abandoned endless wait retires and stops immediately.
     infinite_wait_pending =
       pending(target,
         phase: :sent,
@@ -610,10 +621,44 @@ defmodule FerricStore.SDK.Native.ConnectionResponseRuntimeTest do
         server_wait: :infinity
       )
 
-    state = response_state(%{62 => infinite_wait_pending})
-    discarded_state = ConnectionDiscardedResponse.timeout(state, 62, infinite_wait_pending)
+    solo_state =
+      response_state(%{62 => infinite_wait_pending})
+      |> Map.merge(%{
+        event_handler: self(),
+        drain: %{active: false, timeout: 5_000, timer: nil, token: nil},
+        heartbeat_timer: nil,
+        heartbeat_token: nil
+      })
+
+    discarded_solo = ConnectionDiscardedResponse.timeout(solo_state, 62, infinite_wait_pending)
     assert_receive {:ferricstore_connection_response, _connection, ^tag, {:error, :timeout}}
-    assert %{phase: :discarding, timer: nil} = discarded_state.pending[62]
+    assert_receive {:ferricstore_connection_retiring, conn} when conn == self()
+    assert_receive :stop_when_drained
+    assert discarded_solo.drain.active
+    assert %{phase: :discarding, timer: nil} = discarded_solo.pending[62]
+
+    # With an active sibling, retires and waits for the sibling instead of stopping immediately.
+    sibling_tag = make_ref()
+    sibling_pending = pending({:message, self(), sibling_tag}, phase: :sent, timeout: 1_000)
+
+    shared_state =
+      response_state(%{63 => infinite_wait_pending, 64 => sibling_pending})
+      |> Map.merge(%{
+        event_handler: self(),
+        drain: %{active: false, timeout: 5_000, timer: nil, token: nil},
+        heartbeat_timer: nil,
+        heartbeat_token: nil
+      })
+
+    discarded_shared =
+      ConnectionDiscardedResponse.timeout(shared_state, 63, infinite_wait_pending)
+
+    assert_receive {:ferricstore_connection_response, _connection, ^tag, {:error, :timeout}}
+    assert_receive {:ferricstore_connection_retiring, conn} when conn == self()
+    assert discarded_shared.drain.active
+    assert is_reference(discarded_shared.drain.timer)
+    refute_received :stop_when_drained
+    Process.cancel_timer(discarded_shared.drain.timer)
   end
 
   defp pending(target, overrides) do

@@ -138,6 +138,14 @@ defmodule FerricStore.SDK.Native.CoordinatorInfoRuntime do
         &CoordinatorRuntime.resume_waiting_batch_endpoint/2
       )
 
+  def handle({:ferricstore_connection_retiring, conn}, state),
+    do:
+      CoordinatorServerEventRuntime.retire(
+        state,
+        conn,
+        CoordinatorRuntime.server_event_callbacks()
+      )
+
   def handle({:preparation_reservation_timeout, reservation}, state)
       when is_reference(reservation),
       do: {:noreply, KVPreparationCoordinator.drop(state, reservation)}

@@ -14,8 +14,10 @@
   dedicated client.
 - Fixed `ConnectionDiscardedResponse.grace_timeout/2` and `WaitingLanes.wait_ms/1` so cancelling a
   blocking call with `timeout: :infinity` honors `server_wait` instead of falling back to the 5s
-  grace period, and timing out or cancelling an indefinite `BLOCK 0` wait does not tear down the
-  shared native connection and fail unrelated callers.
+  grace period, and timing out or cancelling an indefinite `BLOCK 0` wait gracefully retires and
+  drains that native connection (routing new callers to a fresh connection, letting sibling
+  in-flight requests finish cleanly, and closing the socket once they complete so the server
+  cancels the abandoned endless wait instead of stealing future items).
 - Fixed `LeaseKeeper` per-job renewal intervals so a transient renewal failure after a
   `Workflow.step/3` with a shorter lease retries at the shortened interval instead of falling back
   to the worker's longer interval.

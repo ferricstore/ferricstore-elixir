@@ -36,6 +36,14 @@ defmodule FerricStore.SDK.Native.ConnectionEventHandler do
 
   def capacity_changed(_handler, _connection, _capacity), do: :ok
 
+  @spec retiring(term(), pid()) :: :ok
+  def retiring(handler, connection) when is_pid(handler) and is_pid(connection) do
+    send(handler, {:ferricstore_connection_retiring, connection})
+    :ok
+  end
+
+  def retiring(_handler, _connection), do: :ok
+
   @spec stop(term()) :: :ok
   def stop({:dispatcher, dispatcher}), do: EventDispatcher.stop(dispatcher)
   def stop(_handler), do: :ok

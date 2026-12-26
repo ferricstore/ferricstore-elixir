@@ -157,40 +157,115 @@ defmodule FerricStore.SDK.Native.ClientWaitingLanesTest do
     assert is_reference(pending.timer)
     remaining = Process.read_timer(pending.timer)
     assert is_integer(remaining) and remaining > 25_000
+    refute :sys.get_state(connection).drain.active
     assert Process.alive?(connection)
     assert {:ok, "value"} = SDK.get(client, "key", timeout: 500)
+    assert only_connection(client) == connection
   end
 
-  test "timing out a BLOCK 0 call leaves the shared connection and other callers alive" do
+  test "timing out a BLOCK 0 call retires the connection after sibling calls finish so future items are not stolen" do
+    store = start_supervised!({Agent, fn -> %{lists: %{}, waiters: []} end})
+
     client =
       start(fn
-        %{opcode: @command} -> {:reply_after, 400, nil}
-        _request -> {:reply_after, 250, []}
+        %{opcode: @command, payload: %{"command" => "BLPOP", "args" => [key, "0"]}} ->
+          handler = self()
+
+          Agent.update(store, fn state -> %{state | waiters: [{handler, key} | state.waiters]} end)
+
+          :noreply
+
+        %{opcode: @command, payload: %{"command" => "RPUSH", "args" => [key, item]}} ->
+          server_rpush(store, key, item)
+
+        %{opcode: @command, payload: %{"command" => "LRANGE", "args" => [key, "0", "-1"]}} ->
+          Agent.get(store, fn state -> Map.get(state.lists, key, []) end)
+
+        _request ->
+          {:reply_after, 250, []}
       end)
 
     other = Task.async(fn -> claim(client, block_ms: 250) end)
     assert_receive {:native_server_request, %{opcode: @claim}}, 1_000
-    connection = only_connection(client)
+    old_connection = only_connection(client)
+    old_monitor = Process.monitor(old_connection)
 
-    assert {:error, :timeout} = SDK.command(client, "BLPOP", ["jobs", "0"], timeout: 50)
-    assert_receive {:native_server_request, %{opcode: @command, request_id: blpop_id}}, 1_000
+    assert {:error, :timeout} = SDK.command(client, "BLPOP", ["mailbox", "0"], timeout: 50)
+    assert_receive {:native_server_request, %{opcode: @command}}, 1_000
 
-    assert_eventually(fn ->
-      case :sys.get_state(connection).pending[blpop_id] do
-        %{phase: :discarding, server_wait: :infinity, timer: nil} -> true
-        _other -> false
-      end
-    end)
+    # New callers immediately route to a fresh connection while the sibling finishes draining.
+    assert {:ok, "value"} = SDK.get(client, "concurrent", timeout: 1_000)
+    assert only_connection(client) != old_connection
 
-    # Wait past the 50ms caller timeout: connection stays alive and other call completes.
+    # Sibling in-flight request completes cleanly instead of dying with :late_response_timeout.
     assert Task.await(other, 2_000) == []
-    assert Process.alive?(connection)
-    assert {:ok, "value"} = SDK.get(client, "key", timeout: 500)
 
-    # When the delayed BLPOP reply arrives, the discarded entry and its lane are cleaned up.
-    assert_eventually(fn ->
-      not Map.has_key?(:sys.get_state(connection).pending, blpop_id)
-    end)
+    # Once the sibling finishes, the old connection closes so the server tears down BLPOP 0.
+    assert_receive {:DOWN, ^old_monitor, :process, ^old_connection, :normal}, 1_000
+    assert_receive {:native_server_disconnected, _handler, _reason}, 1_000
+
+    # New requests seamlessly open a fresh connection and future items are not stolen.
+    assert {:ok, 1} = SDK.command(client, "RPUSH", ["mailbox", "letter"], timeout: 1_000)
+
+    assert {:ok, ["letter"]} =
+             SDK.command(client, "LRANGE", ["mailbox", "0", "-1"], timeout: 1_000)
+
+    assert only_connection(client) != old_connection
+  end
+
+  test "timing out a solo BLOCK 0 call closes the connection immediately without stealing future items" do
+    store = start_supervised!({Agent, fn -> %{lists: %{}, waiters: []} end})
+
+    client =
+      start(fn
+        %{opcode: @command, payload: %{"command" => "BLPOP", "args" => [key, "0"]}} ->
+          handler = self()
+
+          Agent.update(store, fn state -> %{state | waiters: [{handler, key} | state.waiters]} end)
+
+          :noreply
+
+        %{opcode: @command, payload: %{"command" => "RPUSH", "args" => [key, item]}} ->
+          server_rpush(store, key, item)
+
+        %{opcode: @command, payload: %{"command" => "LRANGE", "args" => [key, "0", "-1"]}} ->
+          Agent.get(store, fn state -> Map.get(state.lists, key, []) end)
+
+        _request ->
+          []
+      end)
+
+    assert {:ok, "value"} = SDK.get(client, "warmup", timeout: 500)
+    old_connection = only_connection(client)
+    old_monitor = Process.monitor(old_connection)
+
+    assert {:error, :timeout} = SDK.command(client, "BLPOP", ["solo", "0"], timeout: 50)
+
+    # Closes right away instead of waiting for drain_timeout (5s).
+    assert_receive {:DOWN, ^old_monitor, :process, ^old_connection, :normal}, 500
+    assert_receive {:native_server_disconnected, _handler, _reason}, 500
+
+    assert {:ok, 1} = SDK.command(client, "RPUSH", ["solo", "letter"], timeout: 1_000)
+    assert {:ok, ["letter"]} = SDK.command(client, "LRANGE", ["solo", "0", "-1"], timeout: 1_000)
+    assert only_connection(client) != old_connection
+  end
+
+  defp server_rpush(store, key, item) do
+    Agent.get_and_update(store, &apply_rpush(&1, key, item))
+  end
+
+  defp apply_rpush(state, key, item) do
+    live_waiters = Enum.filter(state.waiters, fn {pid, _key} -> Process.alive?(pid) end)
+
+    case Enum.split_with(live_waiters, fn {_pid, k} -> k == key end) do
+      {[_stolen | rest_for_key], others} ->
+        # Simulates a real server handing the item to an abandoned live BLPOP connection.
+        {1, %{state | waiters: rest_for_key ++ others}}
+
+      {[], _others} ->
+        lists = Map.update(state.lists, key, [item], &(&1 ++ [item]))
+        {length(lists[key]), %{state | lists: lists, waiters: live_waiters}}
+    end
   end
 
   defp only_connection(client) do

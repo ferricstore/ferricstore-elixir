@@ -7,6 +7,7 @@ defmodule FerricStore.SDK.Native.ConnectionDiscardedResponse do
     Codec,
     ConnectionDiscardedControlResponse,
     ConnectionDrain,
+    ConnectionEventHandler,
     ConnectionPendingLifecycle,
     ConnectionTimers
   }
@@ -86,12 +87,26 @@ defmodule FerricStore.SDK.Native.ConnectionDiscardedResponse do
         discarded_response_frames: Map.get(pending, :discarded_response_frames, 0)
       })
 
-    %{
+    state = %{
       state
       | pending: Map.put(state.pending, request_id, pending),
         pending_targets: delete_target(state.pending_targets, target, request_id)
     }
+
+    maybe_retire_endless_wait(state, pending)
   end
+
+  # The native protocol has no per-request cancel frame, so an abandoned endless
+  # wait (e.g. BLPOP 0 / XREAD BLOCK 0 / FLOW.CLAIM_DUE BLOCK 0) stays blocked
+  # on the server and would steal future items until the TCP socket closes.
+  # Retiring/draining stops new traffic, lets sibling in-flight calls finish,
+  # and closes the socket as soon as only abandoned endless waits remain.
+  defp maybe_retire_endless_wait(state, %{phase: :discarding, server_wait: :infinity}) do
+    ConnectionEventHandler.retiring(Map.get(state, :event_handler), self())
+    ConnectionDrain.begin(state)
+  end
+
+  defp maybe_retire_endless_wait(state, _pending), do: state
 
   defp consume_discarded(state, request_id, pending, flags, body) do
     bytes = Map.get(pending, :discarded_response_bytes, 0) + byte_size(body)

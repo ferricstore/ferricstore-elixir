@@ -134,9 +134,11 @@ defmodule FerricStore.SDK.Native.ConnectionInfoRuntime do
   def handle(:continue_frames, %{drain: %{terminal: true}} = state), do: {:noreply, state}
   def handle(:continue_frames, state), do: ConnectionSocketRuntime.continue(state)
 
-  def handle(:stop_when_drained, %{drain: %{active: true}, pending: pending} = state)
-      when map_size(pending) == 0,
-      do: {:stop, :normal, state}
+  def handle(:stop_when_drained, %{drain: %{active: true}, pending: pending} = state) do
+    if ConnectionDrain.drained?(pending),
+      do: {:stop, :normal, state},
+      else: {:noreply, state}
+  end
 
   def handle(:stop_when_drained, state), do: {:noreply, state}
 
