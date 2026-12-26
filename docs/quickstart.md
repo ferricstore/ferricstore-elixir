@@ -9,7 +9,7 @@ inside your application.
 ```elixir
 def deps do
   [
-    {:ferricstore_sdk, "~> 0.22.0"}
+    {:ferricstore_sdk, "~> 0.22.1"}
   ]
 end
 ```

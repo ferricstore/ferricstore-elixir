@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.1 - 2026-12-26
 
 - Fixed `LeaseKeeper` and `DurableStepClaim.credentials/1` omitting `"partition_key"` when a
   claimed Flow has no partition (`nil` or `""`), and updated `FlowRouting` to treat `nil`

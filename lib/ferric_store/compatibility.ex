@@ -2,7 +2,7 @@ defmodule FerricStore.Compatibility do
   @moduledoc """
   Which FerricStore servers this version of the SDK works with.
 
-  SDK 0.22.0 requires server `~> 0.11.4 or ~> 0.12.0`, and speaks version 1 of the
+  SDK 0.22.1 requires server `~> 0.11.4 or ~> 0.12.0`, and speaks version 1 of the
   native protocol. The versions of ferricstore2 count for themselves; features that need
   one say so in their documentation.
 
