@@ -29,7 +29,7 @@ hashes, lists, locks, rate limits and Pub/Sub.
 ```elixir
 def deps do
   [
-    {:ferricstore_sdk, "~> 0.22.0"}
+    {:ferricstore_sdk, "~> 0.22.1"}
   ]
 end
 ```
@@ -107,7 +107,7 @@ All guides are in the [index](docs/index.md).
 
 ## Versions
 
-SDK `0.22.0` requires FerricStore `~> 0.11.4 or ~> 0.12.0`, and is tested with 0.11.4 and 0.12.19. Handing work back without an attempt, and draining a worker,
+SDK `0.22.1` requires FerricStore `~> 0.11.4 or ~> 0.12.0`, and is tested with 0.11.4 and 0.12.19. Handing work back without an attempt, and draining a worker,
 need ferricstore2 0.2.11 or newer. Functions that need a newer server say so.
 
 The SDK is a public beta: functions may change before `1.0`. The [changelog](CHANGELOG.md) lists what does.
