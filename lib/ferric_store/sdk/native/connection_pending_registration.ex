@@ -13,7 +13,7 @@ defmodule FerricStore.SDK.Native.ConnectionPendingRegistration do
           non_neg_integer(),
           timeout(),
           integer() | :infinity,
-          non_neg_integer()
+          timeout()
         ) :: {:ok, map()}
   def register(state, target, opcode, payload, lane_id, timeout, deadline, server_wait \\ 0) do
     request_id = SessionPolicy.available_request_id(state.next_request_id, state.pending)

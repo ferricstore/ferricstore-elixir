@@ -40,6 +40,18 @@ defmodule FerricStore.CodecOrderTest do
     assert_raise Protocol.UndefinedError, fn -> Codec.JSON.encode(%{a: {1, 2}}) end
   end
 
+  test "JSON preserves Jason atom key semantics including nil and deterministic mixed keys" do
+    assert Codec.JSON.encode(%{nil => 1}) == ~s({"nil":1})
+    assert Codec.JSON.encode(%{nil => 1}) == Jason.encode!(%{nil => 1})
+
+    assert Codec.JSON.encode(%{true => 1, false => 2, nil => 3}) ==
+             ~s({"false":2,"nil":3,"true":1})
+
+    # Mixed string and atom keys with the same JSON name sort deterministically: string before atom.
+    assert Codec.JSON.encode(%{:a => 1, "a" => 2}) == ~s({"a":2,"a":1})
+    assert Codec.JSON.encode(%{nil => 1, "nil" => 2}) == ~s({"nil":2,"nil":1})
+  end
+
   test "terms are written the same way each time, and read by every version" do
     for map <- maps() do
       bytes = Codec.Term.encode(map)

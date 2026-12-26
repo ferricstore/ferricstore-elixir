@@ -113,8 +113,14 @@ defmodule FerricStore.Protocol.ResponseDecoder do
   defp decode_response_value(@pipeline_opcode, @status_ok, <<0x81, _count::32>>),
     do: {:error, :collection_too_large}
 
-  defp decode_response_value(_opcode, _status, value_body) do
-    with {:ok, value, rest} <- ValueCodec.decode(value_body),
+  defp decode_response_value(_opcode, @status_ok, value_body),
+    do: decode_typed_value(value_body, :strict)
+
+  defp decode_response_value(_opcode, _error_status, value_body),
+    do: decode_typed_value(value_body, :first_wins)
+
+  defp decode_typed_value(value_body, duplicate_keys) do
+    with {:ok, value, rest} <- ValueCodec.decode(value_body, duplicate_keys: duplicate_keys),
          true <- rest == <<>> || {:error, :trailing_response_bytes} do
       {:ok, value}
     end

@@ -319,16 +319,20 @@ defmodule FerricStore.Workflow.Worker do
   # state that the Flow is in decides. Without a handler here it goes back there. That
   # is a transition, as servers before ferricstore2 0.2.11 cannot release.
   defp handle(handlers, asked, job) do
-    state = own_state(Types.get(job, :run_state), asked)
-
-    case handlers do
-      %{^state => handler} -> invoke_handler(handler, job)
-      _other_worker -> {:transition, state}
+    case own_state(Types.get(job, :run_state), asked) do
+      nil -> {:release, []}
+      state when is_map_key(handlers, state) -> invoke_handler(Map.fetch!(handlers, state), job)
+      state -> {:transition, state}
     end
   end
 
-  defp own_state(state, asked) when state in [nil, ""] or asked == "running", do: asked
-  defp own_state(state, _asked), do: state
+  defp own_state(state, asked) when state in [nil, ""] or asked == "running" do
+    if is_binary(asked), do: asked
+  end
+
+  defp own_state(state, _asked) when is_binary(state), do: state
+  defp own_state(_state, asked) when is_binary(asked), do: asked
+  defp own_state(_state, _asked), do: nil
 
   defp invoke_handler(handler, job) do
     handler.(job)

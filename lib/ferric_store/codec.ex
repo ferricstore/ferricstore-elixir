@@ -148,11 +148,23 @@ defmodule FerricStore.Codec.JSON do
   # A map with atoms as keys has the order in which this program first met them.
   defp ordered(map) when is_map(map) and not is_struct(map) do
     map
-    |> Enum.map(fn {key, value} -> {to_string(key), ordered(value)} end)
-    |> List.keysort(0)
+    |> Enum.map(fn {key, value} ->
+      encoded_key = json_key(key)
+      {key_sort(key, encoded_key), {encoded_key, ordered(value)}}
+    end)
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(&elem(&1, 1))
     |> Jason.OrderedObject.new()
   end
 
   defp ordered([value | rest]), do: [ordered(value) | ordered(rest)]
   defp ordered(value), do: value
+
+  defp json_key(key) when is_binary(key), do: key
+  defp json_key(key) when is_atom(key), do: Atom.to_string(key)
+  defp json_key(key), do: to_string(key)
+
+  defp key_sort(key, encoded) when is_binary(key), do: {encoded, 0, encoded}
+  defp key_sort(key, encoded) when is_atom(key), do: {encoded, 1, encoded}
+  defp key_sort(key, encoded), do: {encoded, 2, key}
 end

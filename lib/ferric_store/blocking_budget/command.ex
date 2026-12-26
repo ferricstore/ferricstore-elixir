@@ -24,11 +24,12 @@ defmodule FerricStore.BlockingBudget.Command do
     do: args |> List.last() |> duration_budget(1)
 
   # Another caller may be making the value: the server waits for it no longer
-  # than the value may live.
-  def for_command("FETCH_OR_COMPUTE", [_key, ttl_ms | _hint]), do: duration_budget(ttl_ms, 1)
+  # than the value may live. A ttl_ms of 0 is not an endless wait.
+  def for_command("FETCH_OR_COMPUTE", [_key, ttl_ms | _hint]),
+    do: positive_duration_budget(ttl_ms, 1)
 
-  def for_command(command, args) when command in ["FLOW.CLAIM_DUE", "FLOW.SCHEDULE.FIRE_DUE"],
-    do: claim_budget(args)
+  def for_command("FLOW.CLAIM_DUE", [_type | args]), do: claim_budget(args)
+  def for_command("FLOW.SCHEDULE.FIRE_DUE", args), do: claim_budget(args)
 
   def for_command(_command, _args), do: {:extend, 0}
 
@@ -49,10 +50,22 @@ defmodule FerricStore.BlockingBudget.Command do
     end
   end
 
+  @doc "The budget of a positive wait of `value` units of `unit_ms` milliseconds; 0 does not wait."
+  @spec positive_duration_budget(term(), pos_integer()) :: BlockingBudget.t()
+  def positive_duration_budget(nil, _unit_ms), do: {:extend, 0}
+
+  def positive_duration_budget(value, unit_ms) do
+    case non_negative_number(value) do
+      {:ok, number} when number > 0 -> extension_budget(number, unit_ms)
+      _zero_or_invalid -> {:extend, 0}
+    end
+  end
+
   defp claim_budget([option, value | rest]) do
-    if CommandName.normalize(option) == {:ok, "BLOCK"},
-      do: duration_budget(value, 1),
-      else: claim_budget([value | rest])
+    case CommandName.normalize(option) do
+      {:ok, name} when name in ["BLOCK", "BLOCK_MS"] -> duration_budget(value, 1)
+      _other -> claim_budget(rest)
+    end
   end
 
   defp claim_budget(_args), do: {:extend, 0}

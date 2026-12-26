@@ -7,6 +7,7 @@ defmodule FerricStore.SDK.Native.ConnectionDiscardedResponse do
     Codec,
     ConnectionDiscardedControlResponse,
     ConnectionDrain,
+    ConnectionEventHandler,
     ConnectionPendingLifecycle,
     ConnectionTimers
   }
@@ -73,12 +74,7 @@ defmodule FerricStore.SDK.Native.ConnectionDiscardedResponse do
 
     {state, pending} = ConnectionDiscardedControlResponse.prepare_buffer(state, pending)
 
-    timer =
-      Process.send_after(
-        self(),
-        {:late_response_timeout, request_id, token},
-        grace_timeout(state, pending)
-      )
+    timer = schedule_grace_timer(state, pending, request_id, token)
 
     pending =
       Map.merge(pending, %{
@@ -91,12 +87,26 @@ defmodule FerricStore.SDK.Native.ConnectionDiscardedResponse do
         discarded_response_frames: Map.get(pending, :discarded_response_frames, 0)
       })
 
-    %{
+    state = %{
       state
       | pending: Map.put(state.pending, request_id, pending),
         pending_targets: delete_target(state.pending_targets, target, request_id)
     }
+
+    maybe_retire_endless_wait(state, pending)
   end
+
+  # The native protocol has no per-request cancel frame, so an abandoned endless
+  # wait (e.g. BLPOP 0 / XREAD BLOCK 0 / FLOW.CLAIM_DUE BLOCK 0) stays blocked
+  # on the server and would steal future items until the TCP socket closes.
+  # Retiring/draining stops new traffic, lets sibling in-flight calls finish,
+  # and closes the socket as soon as only abandoned endless waits remain.
+  defp maybe_retire_endless_wait(state, %{phase: :discarding, server_wait: :infinity}) do
+    ConnectionEventHandler.retiring(Map.get(state, :event_handler), self())
+    ConnectionDrain.begin(state)
+  end
+
+  defp maybe_retire_endless_wait(state, _pending), do: state
 
   defp consume_discarded(state, request_id, pending, flags, body) do
     bytes = Map.get(pending, :discarded_response_bytes, 0) + byte_size(body)
@@ -134,10 +144,23 @@ defmodule FerricStore.SDK.Native.ConnectionDiscardedResponse do
   defp discard_phase(:decoding), do: :discarding_decoding
   defp discard_phase(_phase), do: :discarding
 
+  defp schedule_grace_timer(state, pending, request_id, token) do
+    case grace_timeout(state, pending) do
+      :infinity -> nil
+      ms -> Process.send_after(self(), {:late_response_timeout, request_id, token}, ms)
+    end
+  end
+
   # The server answers when its own wait is over, however short its caller's was.
+  defp grace_timeout(_state, %{server_wait: :infinity}), do: :infinity
+
   defp grace_timeout(_state, %{timeout: timeout, server_wait: server_wait})
-       when is_integer(timeout) and server_wait > 0,
+       when is_integer(timeout) and is_integer(server_wait) and server_wait > 0,
        do: timeout |> max(@grace_ms) |> Timeout.add_margin(server_wait)
+
+  defp grace_timeout(_state, %{server_wait: server_wait})
+       when is_integer(server_wait) and server_wait > 0,
+       do: Timeout.add_margin(@grace_ms, server_wait)
 
   defp grace_timeout(_state, %{timeout: timeout}) when is_integer(timeout) and timeout > 0,
     do: timeout

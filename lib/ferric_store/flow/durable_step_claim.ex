@@ -21,12 +21,19 @@ defmodule FerricStore.Flow.DurableStepClaim do
 
   @spec credentials(map()) :: map()
   def credentials(job) do
-    %{
+    base = %{
       "id" => Types.get(job, :id),
-      "partition_key" => Types.get(job, :partition_key),
       "lease_token" => Types.get(job, :lease_token),
       "fencing_token" => Types.get(job, :fencing_token)
     }
+
+    case Types.get(job, :partition_key) do
+      partition when is_binary(partition) and partition != "" ->
+        Map.put(base, "partition_key", partition)
+
+      _none ->
+        base
+    end
   end
 
   @spec validate_extended(map(), term()) :: {:ok, map()} | {:error, term()}

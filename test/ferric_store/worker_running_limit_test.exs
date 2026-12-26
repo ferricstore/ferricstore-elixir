@@ -5,7 +5,8 @@ defmodule FerricStore.WorkerRunningLimitTest do
 
   import ExUnit.CaptureLog
 
-  alias FerricStore.{Queue, Workflow}
+  alias FerricStore.{Error, Queue, Workflow}
+  alias FerricStore.Flow.WorkerClaim
   alias FerricStore.Queue.Worker, as: QueueWorker
   alias FerricStore.Test.FlowStore
   alias FerricStore.Workflow.Worker, as: WorkflowWorker
@@ -50,6 +51,53 @@ defmodule FerricStore.WorkerRunningLimitTest do
                2,
                1
              ]
+    end
+  end
+
+  test "WorkerClaim.limited?/1 matches both GOVERNANCE_LIMIT_EXCEEDED and credit exhaustion text" do
+    assert WorkerClaim.limited?(%Error{raw: %{"code" => "GOVERNANCE_LIMIT_EXCEEDED"}})
+    assert WorkerClaim.limited?(%Error{raw: "ERR GOVERNANCE_LIMIT_EXCEEDED: flow-running:email"})
+
+    assert WorkerClaim.limited?(%Error{
+             raw: "Governance credits exhausted for flow-running:email"
+           })
+
+    assert WorkerClaim.limited?(%Error{
+             raw: %FerricStore.HTTP.Error{error_code: "GOVERNANCE_LIMIT_EXCEEDED"}
+           })
+
+    refute WorkerClaim.limited?(%Error{raw: "ERR stale flow lease"})
+  end
+
+  for refusal <- [
+        "Governance credits exhausted for flow-running:limited",
+        "ERR GOVERNANCE_LIMIT_EXCEEDED: flow-running:limited"
+      ] do
+    test "compact-claim queue worker recovers from fused running-limit refusal (#{refusal})" do
+      log =
+        capture_log(fn ->
+          ids = ~w(a b c d)
+          {store, client} = FlowStore.start(self(), Enum.map(ids, &{&1, "queued"}))
+          FlowStore.limit(store, 2)
+          FlowStore.fused_claim_error(store, unquote(refusal))
+
+          start_worker(QueueWorker,
+            queue: Queue.new(client, "limited"),
+            handler: fn _job -> :ok end,
+            claim_opts: [payload: false, include_record: false]
+          )
+
+          for id <- ids, do: assert_receive({:flow, :claimed, ^id}, 2_000)
+
+          assert_eventually(fn ->
+            Enum.all?(ids, &(FlowStore.flow(store, &1).state == "completed"))
+          end)
+
+          assert FlowStore.calls(store, :complete_and_claim) != []
+          stop_supervised!(QueueWorker)
+        end)
+
+      refute log =~ ~s(the claims from "limited")
     end
   end
 

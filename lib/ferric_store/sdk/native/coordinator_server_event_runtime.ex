@@ -28,6 +28,27 @@ defmodule FerricStore.SDK.Native.CoordinatorServerEventRuntime do
       else: {:noreply, state}
   end
 
+  @spec retire(State.t(), pid(), callbacks()) :: {:noreply, State.t()}
+  def retire(%State{} = state, connection, callbacks) when is_pid(connection) do
+    if ConnectionPool.connection?(state.connection_pool, connection) do
+      event_connection? = State.event_connection(state) == connection
+
+      state =
+        state
+        |> callbacks.retire_connection.(connection)
+        |> State.clear_event_connection(connection)
+
+      state =
+        if event_connection?,
+          do: callbacks.reconnect_event_connection.(state),
+          else: state
+
+      {:noreply, state}
+    else
+      {:noreply, state}
+    end
+  end
+
   defp handle_tracked(state, connection, opcode, value, callbacks) do
     event = %{opcode: opcode, name: Opcodes.name(opcode), value: value}
     deliver(state.event_fanout, event, opcode)

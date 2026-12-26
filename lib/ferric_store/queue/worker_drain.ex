@@ -69,15 +69,24 @@ defmodule FerricStore.Queue.WorkerDrain do
   The `:shutdown` of a worker's child specification: long enough for a claim that
   waits at the server, the handlers, and what the worker says to the server after.
   """
-  @spec child_shutdown(keyword()) :: timeout()
+  @spec child_shutdown(term()) :: timeout()
   def child_shutdown(opts) do
-    case shutdown_timeout(opts) do
-      {:ok, timeout} when is_integer(timeout) ->
-        waits = opts |> Keyword.get(:claim_opts, []) |> Keyword.get(:block_ms)
-        min(timeout + (waits || 0) + @shutdown_margin, @max_timeout)
+    with true <- Keyword.keyword?(opts),
+         {:ok, timeout} when is_integer(timeout) <- shutdown_timeout(opts) do
+      min(timeout + claim_wait(opts) + @shutdown_margin, @max_timeout)
+    else
+      _endless_or_invalid -> :infinity
+    end
+  end
 
-      _endless_or_invalid ->
-        :infinity
+  defp claim_wait(opts) do
+    claim_opts = Keyword.get(opts, :claim_opts, [])
+
+    with true <- Keyword.keyword?(claim_opts),
+         ms when is_integer(ms) and ms > 0 <- Keyword.get(claim_opts, :block_ms) do
+      ms
+    else
+      _none_or_invalid -> 0
     end
   end
 

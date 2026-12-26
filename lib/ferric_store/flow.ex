@@ -952,8 +952,10 @@ defmodule FerricStore.Flow do
     * `:limit` - at most this many, 1 to 10,000, `1` unless given.
     * `:block_ms` - when there is nothing, wait up to this many milliseconds for
       something. It returns as soon as there is. The call may take that much longer than
-      others, unless you give a `:timeout`. It holds up no other call of the client.
-      `0` is the same as leaving it out.
+      others, unless you give a `:timeout`. Over native TCP (`ferric://`/`ferrics://`) and
+      HTTP/2 it holds up no other call of the client; over HTTP/1.1 (`http2: false`, default
+      1 concurrent request per connection) raise `:max_connections`, enable `http2: true`, or
+      use a dedicated client. `0` is the same as leaving it out.
 
   ## What to return
 

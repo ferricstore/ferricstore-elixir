@@ -132,14 +132,35 @@ defmodule FerricStore.ProtocolTest do
     end
   end
 
-  # FerricStore 0.12.26 sends the code of a governance refusal twice, the second
-  # time as a general "error".
-  test "takes the first of the values that a map gives to one key" do
+  test "rejects duplicate map keys received from the wire on normal values and OK responses" do
     encoded =
       <<6, 2::32, 1::32, "a", Protocol.encode_value(1)::binary, 1::32, "a",
         Protocol.encode_value(2)::binary>>
 
-    assert Protocol.decode_value(encoded) == {:ok, %{"a" => 1}, ""}
+    assert {:error, {:duplicate_map_key, %{bytes: 1}}} = Protocol.decode_value(encoded)
+
+    assert {:error, {:duplicate_map_key, %{bytes: 1}}} =
+             Protocol.decode_response_body(
+               0,
+               Protocol.opcode(:flow_get),
+               <<0::16, encoded::binary>>
+             )
+  end
+
+  # FerricStore 0.12.26 sends the code of a governance refusal twice in error
+  # frames, the second time as a general "error".
+  test "takes the first value for duplicate map keys in error response frames" do
+    encoded =
+      <<6, 3::32, 4::32, "code", Protocol.encode_value("GOVERNANCE_LIMIT_EXCEEDED")::binary,
+        4::32, "code", Protocol.encode_value("error")::binary, 7::32, "message",
+        Protocol.encode_value("limit reached")::binary>>
+
+    assert {:error, {1, %{"code" => "GOVERNANCE_LIMIT_EXCEEDED", "message" => "limit reached"}}} =
+             Protocol.decode_response_body(
+               0,
+               Protocol.opcode(:flow_claim_due),
+               <<1::16, encoded::binary>>
+             )
   end
 
   test "rejects out-of-range request header fields instead of truncating them" do

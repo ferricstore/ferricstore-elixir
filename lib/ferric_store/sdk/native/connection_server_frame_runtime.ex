@@ -104,8 +104,9 @@ defmodule FerricStore.SDK.Native.ConnectionServerFrameRuntime do
       else: state
   end
 
-  defp continue_frames(%{drain: %{active: true}, pending: pending}) when map_size(pending) == 0,
-    do: :ok
+  defp continue_frames(%{drain: %{active: true}, pending: pending}) do
+    if ConnectionDrain.drained?(pending), do: :ok, else: send(self(), :continue_frames)
+  end
 
   defp continue_frames(_state), do: send(self(), :continue_frames)
 end
