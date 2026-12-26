@@ -273,7 +273,10 @@ defmodule FerricStore do
   @doc """
   Gives up an asynchronous request whose answer is no longer wanted.
 
-  Frees its place in the client. The server may have done the work already. Returns
+  Frees its place in the client. The server may have done the work already. If the
+  request is an indefinite blocking wait on a native connection (such as `BLPOP key 0` or
+  `XREAD BLOCK 0 …`), cancelling it gracefully retires and drains that connection once
+  sibling in-flight requests finish so the server cancels the abandoned wait. Returns
   `:ok`.
 
   ## Examples
@@ -317,8 +320,11 @@ defmodule FerricStore do
     * `:lane_id`, `:endpoint` - as in `FerricStore.SDK.command/4`.
 
   Do not send commands that change the connection, such as `MULTI`, `WATCH`,
-  `SUBSCRIBE` and `SELECT`: all callers of the client share it. See
-  `FerricStore.SDK.command/4`.
+  `SUBSCRIBE` and `SELECT`: all callers of the client share it. Blocking commands such as
+  `BLPOP` or `XREAD` with `BLOCK` extend the default wait automatically; if an indefinite
+  `BLOCK 0` wait times out or is cancelled on a native connection, that connection is
+  gracefully retired and drained once sibling in-flight requests finish so the server
+  cancels the abandoned wait. See `FerricStore.SDK.command/4`.
 
   ## Examples
 

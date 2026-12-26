@@ -293,7 +293,9 @@ defmodule FerricStore.Protocol do
   Reads the body of a reply.
 
   `flags` and `opcode` are those of its header. Returns `{:ok, value}`, or an error with
-  the status of the reply and its details.
+  the status of the reply and its details. Normal (`status_ok/0`) maps reject duplicate
+  keys; error frames keep the first value of a duplicate key so governance refusals from
+  FerricStore 0.12.26 and older decode cleanly.
 
   ## Examples
 
@@ -361,7 +363,8 @@ defmodule FerricStore.Protocol do
   @doc """
   Reads the first value of some bytes and returns the rest.
 
-  Returns `{:ok, value, rest}`, or `{:error, reason}` for bytes that are not a value.
+  Returns `{:ok, value, rest}`, or `{:error, reason}` for bytes that are not a value
+  (including maps with duplicate keys).
 
   ## Examples
 

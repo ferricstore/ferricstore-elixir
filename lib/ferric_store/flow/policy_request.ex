@@ -1,7 +1,8 @@
 defmodule FerricStore.Flow.PolicyRequest do
   @moduledoc false
-  # FLOW.POLICY.SET has a form with a map and a form with words. Servers take the retention of a
-  # whole type only in words, and a limit on running Flows only in the map.
+  # FLOW.POLICY.SET has a form with a map and a form with words. FerricStore 0.12.26 and
+  # older (fixed in 0.12.27) and ferricstore2 take the retention of a whole type only in
+  # words, and a limit on running Flows only in the map.
 
   alias FerricStore.Protocol.Opcodes
 

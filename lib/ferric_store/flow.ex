@@ -972,7 +972,8 @@ defmodule FerricStore.Flow do
       `:include_record` it changes nothing, and `true` brings no payload.
     * `:payload_max_bytes` - leave out payloads that are larger.
     * `:values` - names of named values to add, together with `include_record: true`.
-    * `:value_max_bytes` - leave out named values that are larger.
+    * `:value_max_bytes` - leave out named values that are larger. Needs
+      ferricstore2 0.2.14 or newer, or FerricStore 0.12.27 or newer.
     * `:codec`, `:now_ms`, `:timeout`, `:call_timeout`, `:lane_id` - see
       [Options that every function takes](#module-options-that-every-function-takes).
 
@@ -1339,7 +1340,8 @@ defmodule FerricStore.Flow do
       * `:mode` - `:parallel` (the default), or `:fifo`: one Flow at a time in each
         partition, oldest first. Such Flows need a partition and take no priority.
       * `:max_running` - no more than so many Flows of this state are claimed at the same
-        time, on all machines together. `nil` takes the limit away. The workers of the
+        time, on all machines together. `nil` takes the limit away. Needs ferricstore2, or
+        FerricStore 0.12.27 or newer. The workers of the
         SDK then wait; `claim_due/3` returns an error with the code
         `"GOVERNANCE_LIMIT_EXCEEDED"` when there is no room. See
         [Limits](governance.md#limit-how-many-flows-run).
@@ -1348,7 +1350,8 @@ defmodule FerricStore.Flow do
       * `:governance` - the limits in the form of the server, instead of `:max_running`.
     * `:retention` - how long Flows are kept: `:ttl_ms` after a Flow ends, and
       `:history_max_events`. It cannot be in one call with `:max_running` or
-      `:governance` of a state: no server takes them together.
+      `:governance` of a state: set them in separate calls (this client refuses them
+      together so it stays compatible with ferricstore2 and older FerricStore servers).
     * `:replace` - `true` puts everything that you do not name back to its default.
     * `:expected_generation` - change the policy only if its `generation` is still
       this, so that two deploys cannot overwrite each other. `0` means only if there

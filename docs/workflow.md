@@ -147,7 +147,8 @@ Flow from the state that was reached, so a `FerricStore.Workflow.Worker` needs a
 
 A handler of `FerricStore.Workflow.Worker` that calls `advance/3` or `step/3` holds tokens
 that the worker does not know. It must then finish the Flow itself, with the job that it got
-back. What it returns to the worker is refused, and does no harm.
+back. What it returns to the worker is refused, and does no harm. The worker extends the new
+lease too (using the step's `:lease_ms` if shorter than the worker's lease).
 
 `step_continue/3` remains available only as a deprecated low-level migration API of
 `FerricStore.SDK.Flow`; use `advance/3` or `step/3`.

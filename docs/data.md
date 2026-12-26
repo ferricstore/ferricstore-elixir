@@ -173,8 +173,10 @@ orders = FerricStore.Queue.new(client, "json_order", codec: FerricStore.Codec.JS
 | `FerricStore.Codec.JSON` | what JSON can say; gives back maps with text keys | workers in other languages take part, or people read the data |
 | `FerricStore.Codec.Term` | any Elixir term | Elixir is on both sides |
 
-Everybody who works on a Flow must use the same codec. To compress or encrypt, write one of your
-own: a module with `c:FerricStore.Codec.encode/1` and `c:FerricStore.Codec.decode/1`, as
-`FerricStore.Codec` shows.
+Everybody who works on a Flow must use the same codec. `FerricStore.Codec.JSON` sorts map keys
+deterministically (encoding atom keys, including `nil` as `"nil"`, with `Atom.to_string/1`), and
+`FerricStore.Codec.Term` uses deterministic term encoding, so the same payload produces the same
+bytes for idempotency checks. To compress or encrypt, write one of your own: a module with
+`c:FerricStore.Codec.encode/1` and `c:FerricStore.Codec.decode/1`, as `FerricStore.Codec` shows.
 
 `FerricStore.Flow` has no place to keep a codec, so there you give `codec:` with each call.

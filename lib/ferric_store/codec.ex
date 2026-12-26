@@ -125,9 +125,11 @@ defmodule FerricStore.Codec.JSON do
   Stores values as JSON, for workers in several languages.
 
   It writes what `JsonCodec` of the Python and TypeScript SDKs reads. Keys and atoms
-  come back as text, and a value that JSON cannot hold, such as a tuple, is refused.
-  The keys of a map are written in order, so that the same value is the same text in
-  every program; those inside a struct come in the order that its encoder gives them.
+  come back as text (including `nil` as `"nil"` via `Atom.to_string/1`), and a value
+  that JSON cannot hold, such as a tuple, is refused. The keys of a map are sorted
+  deterministically (including mixed string and atom keys), so that the same value is
+  the same text in every program; those inside a struct come in the order that its
+  encoder gives them.
 
       iex> FerricStore.Codec.JSON.encode(%{order: 1001, items: ["book"]})
       ~s({"items":["book"],"order":1001})

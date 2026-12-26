@@ -35,10 +35,12 @@ defmodule FerricStore.Queue.Worker do
   ## The lease of a job
 
   A worker claims `:batch_size` jobs at once and runs `:concurrency` of them at a time. It
-  extends the leases of all of them, also of those that wait for their turn, each third of
-  the lease, until they are done. So a job may take as long as it takes, and the lease only
-  says how soon others notice that a worker died: `:lease_ms` in `FerricStore.Queue.new/3`,
-  or in `:claim_opts`.
+  extends the leases of all of them (partitioned and unpartitioned alike), also of those
+  that wait for their turn, each third of the lease, until they are done. So a job may take
+  as long as it takes, and the lease only says how soon others notice that a worker died:
+  `:lease_ms` in `FerricStore.Queue.new/3`, or in `:claim_opts`. Renewals stay within the
+  client's admission concurrency limit, retry brief `:client_backpressure`, and stop as
+  soon as each job settles or the batch ends.
 
   A worker that could not reach the server for the time of a lease may lose its jobs. It
   logs that. Those that it had not started it leaves to the worker that has them now; one
@@ -79,8 +81,9 @@ defmodule FerricStore.Queue.Worker do
   The worker stops with `{:claim_refused, error}` when the server does not know
   `:prefer_partitions`, which needs ferricstore2 0.2.12 or newer.
 
-  When a policy limits how many jobs may run, a claim for more than there are places is
-  refused as a whole. The worker then asks for as many as may run, and for one.
+  When a policy limits how many jobs may run (ferricstore2, or FerricStore 0.12.27 or
+  newer), a claim for more than there are places is refused as a whole. The worker then asks
+  for as many as may run, and for one.
 
   ## Fields
 
