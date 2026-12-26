@@ -41,7 +41,7 @@ defmodule FerricStore.DocumentationFlowRunTest do
   @not_run ["FerricStore.Codec.decode/1", "FerricStore.Codec.encode/1"]
 
   # Guides whose examples run from top to bottom, as a reader would try them.
-  @guides ~w(quickstart concepts queues workflow retries data children signals schedules governance push
+  @guides ~w(quickstart concepts queues workflow check retries data children signals schedules governance push
              queries history use-cases web client configuration embedded production testing
              troubleshooting)
 

@@ -32,6 +32,8 @@ end
 
 Most of your tests can be of this kind. Call the handler twice with the same map too: that is what happens after a crash.
 
+That the states of a workflow fit together is something that no such test shows. Let [the checker](check.md) run with them.
+
 ## With a real node
 
 One [embedded node](embedded.md) serves the whole test run. Start it in `test/test_helper.exs`:

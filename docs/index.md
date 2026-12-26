@@ -14,6 +14,7 @@ New here? Read the [quickstart](quickstart.md), then the [concepts](concepts.md)
 
   * [Queues and workers](queues.md) - jobs that are one step: e-mails, thumbnails, imports.
   * [Workflows and states](workflow.md) - work with several steps, that waits or must go on after a crash.
+  * [Check a workflow](check.md) - find mistakes in its code before it runs.
   * [Retries and errors](retries.md) - what to do when work fails, and how to make it safe to repeat.
   * [Payloads, values and attributes](data.md) - what to store with a Flow, large content, codecs.
   * [Children](children.md) - split work up and wait for all parts.
