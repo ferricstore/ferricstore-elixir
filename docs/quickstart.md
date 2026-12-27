@@ -31,7 +31,7 @@ There are two servers. Both keep Flows, the units of work that this page is abou
 [releases](https://github.com/ferricstore/ferricstore2/releases), and say where it is:
 
 ```bash
-VERSION=0.2.14 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+VERSION=0.2.15 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
 curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
 export FERRICSTORE_BINARY=$PWD/ferricstore2-v$VERSION-$PLATFORM/ferricstore2
 ```
@@ -42,8 +42,7 @@ export FERRICSTORE_BINARY=$PWD/ferricstore2-v$VERSION-$PLATFORM/ferricstore2
 
 [An embedded node](embedded.md) has the details.
 
-**FerricStore, in a container.** This SDK needs FerricStore `~> 0.11.4 or ~> 0.12.0`.
-This is the image that the release was tested with:
+**FerricStore, in a container.** This SDK needs FerricStore `~> 0.11.4 or ~> 0.12.0`:
 
 ```bash
 docker run --rm \
@@ -51,7 +50,7 @@ docker run --rm \
   -e FERRICSTORE_NATIVE_ADVERTISE_HOST=127.0.0.1 \
   -e FERRICSTORE_NATIVE_ADVERTISE_PORT=6388 \
   -p 6388:6388 \
-  quay.io/ferricstore/ferricstore:0.12.19@sha256:91364b8a9f1e20fc530154068c9a0dedbf11b2d134b92692b258feeb784eff7d
+  quay.io/ferricstore/ferricstore:0.12.27
 ```
 
 ```elixir

@@ -56,7 +56,7 @@ docker run --rm \
   -e FERRICSTORE_NATIVE_ADVERTISE_HOST=127.0.0.1 \
   -e FERRICSTORE_NATIVE_ADVERTISE_PORT=6388 \
   -p 6388:6388 \
-  quay.io/ferricstore/ferricstore:0.12.19@sha256:91364b8a9f1e20fc530154068c9a0dedbf11b2d134b92692b258feeb784eff7d
+  quay.io/ferricstore/ferricstore:0.12.27
 ```
 
 That is for your own machine: it lets in everybody who reaches the port. See [Sign in](docs/configuration.md#sign-in).

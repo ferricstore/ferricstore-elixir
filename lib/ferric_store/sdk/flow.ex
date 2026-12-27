@@ -1234,7 +1234,8 @@ defmodule FerricStore.SDK.Flow do
     thing that it starts, and gives it back with `limit_release/3`. Credits of a process that
     dies come back when its lease runs out.
 
-    To limit how many Flows of a type run at once, set a limit in the policy; see `request/4`.
+    To limit how many Flows of a type run at once, set a limit in the policy; see `policy_set/3`
+    (needs ferricstore2, or FerricStore 0.12.27 or newer).
 
       * `:scope` - the name of the limit. Required.
       * `:shard_id` - who is asking: a number from 0, below the number of shards of the server.

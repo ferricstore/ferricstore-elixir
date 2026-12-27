@@ -109,8 +109,15 @@ case FerricStore.Flow.get(client, "order-1001", timeout: 500) do
 end
 ```
 
-A claim with `:block_ms` waits that much longer by itself. After a `:timeout` you do not know whether a write happened; [Retries](retries.md#errors-that-a-call-returns) says what is safe to
-repeat. The server learns of the limit too, and does not start on a request whose caller has given up.
+A claim with `:block_ms` (or another blocking command such as `BLPOP` or `XREAD` with `BLOCK`) waits
+that much longer by itself, on its own lane so it holds up no other call on a native connection. If a
+raw command with an indefinite wait (such as `BLPOP key 0`, `XREAD BLOCK 0 …`, or `FLOW.CLAIM_DUE`
+with `BLOCK 0`) times out or is cancelled, the native client gracefully retires that connection: new
+requests use a fresh connection, sibling in-flight requests finish cleanly, and the socket closes once
+they complete so the server cancels the abandoned wait instead of stealing future items. After a
+`:timeout` you do not know whether a write happened; [Retries](retries.md#errors-that-a-call-returns)
+says what is safe to repeat. The server learns of the limit too, and does not start on a request whose
+caller has given up.
 
 | Option of the client | Unless given | |
 | --- | --- | --- |

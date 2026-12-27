@@ -67,7 +67,8 @@ renders = FerricStore.Queue.new(client, "render")
 ```
 
 The workers of the SDK treat the refusal like an empty queue, and ask again. `max_running: nil` takes
-the limit away. A limit and a `:retention` of the whole type take two calls of `policy_set/3`.
+the limit away. Running limits in a policy need ferricstore2, or FerricStore 0.12.27 or newer.
+Setting a limit and a `:retention` of the whole type takes two calls of `policy_set/3`.
 
 ## Limit something else
 

@@ -52,7 +52,9 @@ defmodule FerricStore.Workflow.Worker do
 
   A handler that calls `FerricStore.Workflow.step/3` or `advance/3` itself holds new tokens
   that only it knows. It must also finish the Flow itself, with the job that it got back;
-  what it returns is refused then and does no harm. The worker extends the new lease too.
+  what it returns is refused then and does no harm. The worker extends the new lease too,
+  tracking a shorter per-job `:lease_ms` if the step set one (and retrying at that shorter
+  interval after a transient failure until an extension succeeds).
 
   > #### The codec must be able to store the result {: .warning}
   >
@@ -60,15 +62,18 @@ defmodule FerricStore.Workflow.Worker do
   > `{:complete, %{…}}` the Flow **fails**, with `what the handler returned cannot be stored`
   > as its error. Give the workflow `codec: FerricStore.Codec.JSON`, or another one that
   > fits. A reason for `:retry` that the codec does not take is stored as `inspect/1` prints
-  > it.
+  > it; if another encoded option (such as `:payload`) still cannot be stored, the Flow
+  > fails with the same error.
 
   ## The lease of a Flow
 
   For each state the worker claims `:batch_size` Flows at once and runs `:concurrency` of
-  them at a time. It extends the leases of all of them, each third of the lease, until they
-  are done. So a step may take as long as it takes, and the lease only says how soon others
-  notice that a worker died: `:lease_ms` in `FerricStore.Workflow.new/3`, or in
-  `:claim_opts`.
+  them at a time. It extends the leases of all of them (partitioned and unpartitioned
+  alike), each third of the lease, until they are done. So a step may take as long as it
+  takes, and the lease only says how soon others notice that a worker died: `:lease_ms` in
+  `FerricStore.Workflow.new/3`, or in `:claim_opts`. Renewals stay within the client's
+  admission concurrency limit, retry brief `:client_backpressure`, and stop as soon as each
+  Flow settles or the batch ends.
 
   A worker that could not reach the server for the time of a lease may lose its Flows. It
   logs that. Those that it had not started it leaves to the worker that has them now; what a
@@ -95,8 +100,9 @@ defmodule FerricStore.Workflow.Worker do
   since it is not the worker's any more. The worker stops with `{:claim_refused, error}` when
   the server does not know `:prefer_partitions`, which needs ferricstore2 0.2.12 or newer.
 
-  When a policy limits how many Flows may run, a claim for more than there are places is
-  refused as a whole. The worker then asks for as many as may run, and for one.
+  When a policy limits how many Flows may run (ferricstore2, or FerricStore 0.12.27 or
+  newer), a claim for more than there are places is refused as a whole. The worker then asks
+  for as many as may run, and for one.
 
   ## Fields
 

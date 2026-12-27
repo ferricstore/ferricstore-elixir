@@ -75,7 +75,9 @@ defmodule FerricStore.SDK.Native.Client do
 
   `owner` is the process that sent it, and `ref` what the function returned. No message
   comes after this returned `:ok`; one that came before stays in the mailbox. The server
-  may have done the work.
+  may have done the work. If the cancelled call was an endless blocking wait
+  (`block_ms: 0` on a claim), the client gracefully retires and drains that connection
+  when needed so abandoned waits do not pin lanes.
 
   ## Examples
 

@@ -360,6 +360,13 @@ defmodule FerricStore.SDK do
   `MULTI` the calls of everybody else fail until its `EXEC`. For subscriptions use
   `FerricStore.PubSub`. The HTTP transport refuses these commands.
 
+  Blocking commands (`BLPOP`, `XREAD` with `BLOCK`, `FLOW.CLAIM_DUE` with `BLOCK`) extend
+  the default wait automatically. If an indefinite wait (such as `BLPOP key 0` or
+  `XREAD BLOCK 0 …`) times out or is cancelled on a native connection, the client
+  gracefully retires that connection: new calls use a fresh connection, sibling in-flight
+  requests finish cleanly, and the socket closes once they complete so the server cancels
+  the abandoned wait.
+
   ## Examples
 
       # The time to live of a key, in milliseconds.
