@@ -61,9 +61,10 @@ handlers = %{
     children = for n <- 1..2, do: %{id: "#{job["id"]}:page-#{n}", type: "page"}
 
     {:wait_for_children, children,
-     wait_state: "printing", success: "fold", failure: "needs_help"}
+     wait_state: "printing", success: "fold", failure: "give_up"}
   end,
-  "fold" => fn _job -> :complete end
+  "fold" => fn _job -> :complete end,
+  "give_up" => fn _job -> {:fail, "a page was not printed"} end
 }
 
 {:ok, _worker} =

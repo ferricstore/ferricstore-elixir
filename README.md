@@ -95,6 +95,7 @@ Every public module, function and option is described, with an example; read it 
 | the words: Flow, state, lease, partition | [Concepts](docs/concepts.md) |
 | background jobs | [Queues and workers](docs/queues.md) |
 | several steps, waiting | [Workflows](docs/workflow.md), [Children](docs/children.md), [Signals](docs/signals.md), [Schedules](docs/schedules.md) |
+| finding mistakes in a workflow before it runs | [Check a workflow](docs/check.md) |
 | what happens when work fails | [Retries and errors](docs/retries.md) |
 | what to store, and finding it again | [Data](docs/data.md), [Queries](docs/queries.md), [History](docs/history.md) |
 | how many at once, how much money, who must agree | [Limits, budgets and approvals](docs/governance.md) |

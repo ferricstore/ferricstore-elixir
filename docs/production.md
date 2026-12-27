@@ -32,7 +32,8 @@ emails = FerricStore.Queue.new(client, "email", lease_ms: 60_000)
   * The connection uses `ferrics://` or `https://`, and a user of its own; see
     [Sign in](configuration.md#sign-in).
   * The lease says how soon others take over from a worker that died; see [Size the lease](queues.md#size-the-lease).
-  * Every handler can run twice; see [Safe to repeat](retries.md#safe-to-repeat).
+  * Every handler can run twice; see [Safe to repeat](retries.md#safe-to-repeat). [The checker](check.md) runs in
+    your CI, and somebody looked at what it recommends.
   * Every type has a retry policy that somebody chose, and a state for what a person must look at.
   * The platform gives the workers time to stop: more than their `:drain_timeout`.
   * Somebody is told when work waits too long, or fails.

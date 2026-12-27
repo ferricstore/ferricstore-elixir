@@ -91,6 +91,7 @@ In the order in which to look:
 4. **Somebody has it.** The state is `"running"`. If that worker died, the lease must end first.
 5. **Order.** In a `:fifo` state one Flow at a time runs in each partition. The first one may be waiting for a retry, and holds up those behind it.
 6. **A limit** on how many may run at once; see [Limits](governance.md).
+7. **Nobody handles the state.** In a workflow, a letter more or less in the name of a state is another state. [The checker](check.md) finds that.
 
 This shows all of it for one Flow:
 
@@ -131,7 +132,7 @@ text, or choose the JSON codec; see [Codecs](data.md#codecs).
 ### A job failed, though a retry would have helped
 
 In a `FerricStore.Queue` every error is final, and in a workflow a handler that raises fails its Flow. Return `{:retry, error: reason}` from a workflow handler; see
-[Retries](retries.md).
+[Retries](retries.md). A handler that returns `:ok` or `{:error, reason}` fails its Flow as well: [the checker](check.md) finds such handlers.
 
 ### `ERR flow wrong state`
 

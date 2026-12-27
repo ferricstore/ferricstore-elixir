@@ -57,7 +57,9 @@ step that needs no retries, a [queue](queues.md) is less to write.
 > FerricStore.Codec.JSON)` takes maps. See [Codecs](data.md#codecs).
 
 A state without a handler is left alone. That is how a Flow waits for something, or for a
-worker of another program.
+worker of another program. When it is a mistake, such as a letter too many in the name,
+`mix ferricstore.check` finds it, and a handler that returns `:ok` too; see
+[Check a workflow](check.md).
 
 When a worker dies, its Flow comes to the next worker of the workflow that claims, whatever
 state the Flow is in. That worker runs the handler of **that** state. Without one it puts the

@@ -35,6 +35,7 @@ defmodule FerricStore.MixProject do
         "docs/concepts.md": [],
         "docs/queues.md": [],
         "docs/workflow.md": [],
+        "docs/check.md": [],
         "docs/retries.md": [],
         "docs/data.md": [],
         "docs/children.md": [],
@@ -60,7 +61,7 @@ defmodule FerricStore.MixProject do
       groups_for_extras: [
         Begin: ~r"(README|docs/(index|quickstart|concepts))\.md",
         "Do work":
-          ~r"docs/(queues|workflow|retries|data|children|signals|schedules|governance|push|queries|history|use-cases|web)\.md",
+          ~r"docs/(queues|workflow|check|retries|data|children|signals|schedules|governance|push|queries|history|use-cases|web)\.md",
         "Keep data": ~r"docs/key-value\.md",
         Connect: ~r"docs/(client|configuration|embedded)\.md",
         "Run it": ~r"docs/(production|testing|troubleshooting)\.md",

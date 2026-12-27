@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added `mix ferricstore.check`, which finds mistakes in workflow code before it runs: a state
+  without a handler, a loop without an end, an outcome that is not returned, a handler that returns
+  `:ok`. It also points at work that a second run of a handler would do twice: calls without an
+  idempotency key, keys that change with each run, and changes such as `inc: [amount: -1]`. It reads
+  the code only, and needs no server. See [Check a workflow](docs/check.md).
 - Fixed `LeaseKeeper` and `DurableStepClaim.credentials/1` omitting `"partition_key"` when a
   claimed Flow has no partition (`nil` or `""`), and updated `FlowRouting` to treat `nil`
   `"partition_key"` in Flow payloads as absent while still rejecting invalid non-binary values.
