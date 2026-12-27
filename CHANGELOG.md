@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-27
+
 - Added `mix ferricstore.check`, which finds mistakes in workflow code before it runs: a state
   without a handler, a loop without an end, an outcome that is not returned, a handler that returns
   `:ok`. It also points at work that a second run of a handler would do twice: calls without an
