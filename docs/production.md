@@ -59,8 +59,7 @@ lease, and the killed handlers have worked for nothing. So a worker that its sup
 
   * It claims no more.
   * Handlers that run may go on for up to `:drain_timeout`, 25 seconds unless given. Then they are stopped.
-  * Jobs whose handler has not started, or was stopped, go back at once with no attempt spent. That needs
-    ferricstore2 0.2.11 or newer; elsewhere they wait for their lease to end.
+  * Jobs whose handler has not started, or was stopped, go back at once with no attempt spent via `FLOW.RELEASE`.
 
 Give the platform's own stop timeout more than that: Kubernetes calls it `terminationGracePeriodSeconds`, and
 waits 30 seconds unless told otherwise. A worker that waits with `:block_ms` may need as much longer.
@@ -180,6 +179,5 @@ each customer or each order is good; one named `"all"` is not.
 
 ## Versions
 
-Upgrade the server first, then the SDK. A function that needs a newer server says so in its description, and an older
-one answers with an error. `FerricStore.server_version_requirement/0` returns the FerricStore versions that this SDK is
+Upgrade `ferricstore2` first, then the SDK. `FerricStore.server_version_requirement/0` returns the `ferricstore2` versions that this SDK is
 made for.

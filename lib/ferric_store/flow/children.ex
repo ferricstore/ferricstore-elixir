@@ -24,8 +24,6 @@ defmodule FerricStore.Flow.Children do
   `FerricStore.Workflow.wait_for_children/4` and `FerricStore.Workflow.child_results/3` are
   the same with the codec of a workflow, and `FerricStore.Workflow.Worker` does it for a
   handler that returns `{:wait_for_children, children, opts}`.
-
-  Needs ferricstore2, or FerricStore 0.11.19 and later.
   """
 
   alias FerricStore.Codec.Raw

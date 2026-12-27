@@ -12,30 +12,27 @@ defmodule FerricStore.Architecture.DocumentationContractTest do
     end
   end
 
-  test "the release requires the projection-capable FerricStore beta without changing wire v1" do
+  test "the release requires ferricstore2 v0.2.15 without changing wire v1" do
     assert Mix.Project.config()[:version] == "0.23.0"
-    assert FerricStore.minimum_server_version() == "0.11.4"
-    assert FerricStore.SDK.minimum_server_version() == "0.11.4"
-    assert FerricStore.server_version_requirement() == "~> 0.11.4 or ~> 0.12.0"
-    assert FerricStore.SDK.server_version_requirement() == "~> 0.11.4 or ~> 0.12.0"
+    assert FerricStore.minimum_server_version() == "0.2.15"
+    assert FerricStore.SDK.minimum_server_version() == "0.2.15"
+    assert FerricStore.server_version_requirement() == "~> 0.2.15"
+    assert FerricStore.SDK.server_version_requirement() == "~> 0.2.15"
     assert FerricStore.Compatibility.protocol_version() == 1
 
-    # The SDK is validated against the 0.11.4 floor and the 0.12.19 release; an
-    # unvalidated later minor stays outside the requirement.
     requirement = Version.parse_requirement!(FerricStore.server_version_requirement())
 
-    for version <- ["0.11.4", "0.11.24", "0.12.0", "0.12.3", "0.12.17", "0.12.18", "0.12.19"],
+    for version <- ["0.2.15", "0.2.16", "0.2.99"],
         do: assert(Version.match?(version, requirement), version)
 
-    for version <- ["0.11.3", "0.13.0"],
+    for version <- ["0.2.14", "0.3.0"],
         do: refute(Version.match?(version, requirement), version)
 
     compatibility = File.read!(Path.join(@root, "lib/ferric_store/compatibility.ex"))
-    assert compatibility =~ "SDK 0.23.0 requires server"
+    assert compatibility =~ "SDK 0.23.0 requires `ferricstore2` `~> 0.2.15`"
 
     for path <- ["README.md", "docs/quickstart.md"] do
-      assert path |> then(&File.read!(Path.join(@root, &1))) =~
-               "FerricStore `~> 0.11.4 or ~> 0.12.0`"
+      assert path |> then(&File.read!(Path.join(@root, &1))) =~ "`~> 0.2.15`"
     end
   end
 

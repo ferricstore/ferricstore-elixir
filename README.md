@@ -1,5 +1,7 @@
 # FerricStore Elixir SDK
 
+Official Elixir client SDK for the Rust **`ferricstore2`** workflow server (`v0.2.15`).
+
 Background work that survives a crash. Put a job into a queue, or an order into a workflow, and the server keeps it on disk until it is done: if a worker
 dies in the middle, another one goes on.
 
@@ -21,8 +23,7 @@ queue = FerricStore.Queue.new(client, "email")
 ```
 
 It is used for e-mails and imports, for orders and payments that go through several steps, for calls to language models whose answers must not be
-paid for twice, and for work that waits for a person or a timer without holding a process. With the FerricStore server it is also a client for keys,
-hashes, lists, locks, rate limits and Pub/Sub.
+paid for twice, and for work that waits for a person or a timer without holding a process.
 
 ## Install
 
@@ -34,32 +35,29 @@ def deps do
 end
 ```
 
-You need Elixir 1.20 or newer, and one of two servers.
+You need Elixir 1.20 or newer and the Rust **`ferricstore2`** workflow server (`~> 0.2.15`).
 
-**ferricstore2** keeps Flows, the units of work. It is one program, and `FerricStore.embedded/1` starts and stops it for you.
-Download it from the [releases](https://github.com/ferricstore/ferricstore2/releases) and say where it is; see
-[An embedded node](docs/embedded.md).
+Download `ferricstore2` from the [releases](https://github.com/ferricstore/ferricstore2/releases) (Linux and macOS, x64 and arm64):
 
 ```bash
-export FERRICSTORE_BINARY=/opt/ferricstore2/ferricstore2
+VERSION=0.2.15 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
+export FERRICSTORE_BINARY=$PWD/ferricstore2-v$VERSION-$PLATFORM/ferricstore2
 ```
+
+Run it inside your application with `FerricStore.embedded/1` (see [An embedded node](docs/embedded.md)):
 
 ```elixir
 {:ok, client} = FerricStore.embedded(data_dir: "./.ferricstore")
 ```
 
-**FerricStore** has Flows and key-value data, and runs on its own:
+Or run `ferricstore2` as a standalone server and connect over native TCP (`ferric://` / `ferrics://`) or HTTPS (`https://`):
 
 ```bash
-docker run --rm \
-  -e FERRICSTORE_PROTECTED_MODE=false \
-  -e FERRICSTORE_NATIVE_ADVERTISE_HOST=127.0.0.1 \
-  -e FERRICSTORE_NATIVE_ADVERTISE_PORT=6388 \
-  -p 6388:6388 \
-  quay.io/ferricstore/ferricstore:0.12.27
+"$FERRICSTORE_BINARY" --data-dir ./.ferricstore --host 127.0.0.1 --port 6388
 ```
 
-That is for your own machine: it lets in everybody who reaches the port. See [Sign in](docs/configuration.md#sign-in).
+That binds to loopback on your own machine. For production deployments, enable TLS and configure ACL users; see [Sign in](docs/configuration.md#sign-in).
 
 ## Work that has steps
 
@@ -99,7 +97,7 @@ Every public module, function and option is described, with an example; read it 
 | what happens when work fails | [Retries and errors](docs/retries.md) |
 | what to store, and finding it again | [Data](docs/data.md), [Queries](docs/queries.md), [History](docs/history.md) |
 | how many at once, how much money, who must agree | [Limits, budgets and approvals](docs/governance.md) |
-| keys, locks, caches, Pub/Sub | [Key-value stores](docs/key-value.md) |
+| legacy key-value API compatibility notes | [Key-value stores](docs/key-value.md) |
 | whole programs | [Use cases](docs/use-cases.md), [Web applications](docs/web.md) |
 | addresses, TLS, passwords, timeouts | [Transports and configuration](docs/configuration.md) |
 | going live | [Production](docs/production.md), [Testing](docs/testing.md), [Troubleshooting](docs/troubleshooting.md) |
@@ -108,8 +106,7 @@ All guides are in the [index](docs/index.md).
 
 ## Versions
 
-SDK `0.23.0` requires FerricStore `~> 0.11.4 or ~> 0.12.0`, and is tested with 0.11.4 and 0.12.19. Handing work back without an attempt, and draining a worker,
-need ferricstore2 0.2.11 or newer. Functions that need a newer server say so.
+SDK `0.23.0` requires `ferricstore2` `~> 0.2.15`, and is tested against `ferricstore2` `v0.2.15` over both native TCP and authenticated TLS HTTP/1.1.
 
 The SDK is a public beta: functions may change before `1.0`. The [changelog](CHANGELOG.md) lists what does.
 
@@ -120,4 +117,4 @@ mix deps.get
 mix test --exclude integration
 ```
 
-[Development](docs/development.md) has the other checks, and the tests against real servers. The licence is Apache-2.0.
+[Development](docs/development.md) has the other checks, and the tests against `ferricstore2`. The licence is Apache-2.0.

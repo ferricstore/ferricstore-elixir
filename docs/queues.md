@@ -193,7 +193,7 @@ A `:fifo` state takes no `:priority`, and needs a partition.
 ## Take some partitions first
 
 A GPU worker that has a model loaded is quicker with jobs for that model. Make the model the
-partition, and prefer it. This needs ferricstore2 0.2.12 or newer.
+partition, and prefer it:
 
 ```elixir
 renders = FerricStore.Queue.new(client, "render", lease_ms: 300_000)

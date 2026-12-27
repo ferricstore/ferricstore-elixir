@@ -317,7 +317,7 @@ defmodule FerricStore.Queue do
 
   For a worker that has to stop, or an account at its rate limit. Options are those of
   `FerricStore.Flow.release/3`: `:run_at_ms` delays the job and `:reason` goes into its
-  history. Needs ferricstore2 0.2.11 or newer.
+  history.
 
   Returns `"OK"` or `{:error, error}`.
 
@@ -337,8 +337,7 @@ defmodule FerricStore.Queue do
   @doc """
   Hands many claimed jobs back with one request, without spending attempts.
 
-  Options and answers are those of `FerricStore.Flow.release_many/3`. Needs ferricstore2
-  0.2.11 or newer.
+  Options and answers are those of `FerricStore.Flow.release_many/3`.
 
   ## Examples
 

@@ -34,8 +34,7 @@ cannot do what needs a connection of its own: Pub/Sub, [push subscriptions](push
 
 ## Sign in
 
-A FerricStore server asks for a password as soon as it has a user with one, and lets nobody but its own machine in
-before that. A ferricstore2 server asks when it has a user with a password.
+A `ferricstore2` server asks for a password as soon as it has a user with one.
 
 ```elixir
 FerricStore.start_link(
@@ -181,14 +180,14 @@ A server in a container or behind a NAT must tell clients an address that they c
 
 ## HTTP
 
-Both servers want a user with every HTTP request, also when the native port asks for none:
+`ferricstore2` serves HTTP/1.1 (`http2: false`, the default) and requires authentication on every HTTP request once ACL users are configured:
 
 ```elixir
 FerricStore.start_link(
   url: "https://store.example.com",
   username: "mailer",
   password: System.fetch_env!("STORE_PASSWORD"),
-  http2: true
+  http2: false
 )
 ```
 
@@ -198,7 +197,7 @@ FerricStore.start_link(
 | `:bearer_token` | none | instead of a user, for a proxy in front that checks it |
 | `:headers` | none | more headers for each request |
 | `:timeout` | `30_000` | for the whole request, or `:infinity`. Each function's own `:timeout` comes first, and that is 5,000. |
-| `:http2` | `false` | `true` sends all requests over one connection |
+| `:http2` | `false` | leave `false` for `ferricstore2` (HTTP/1.1); set `true` only behind an HTTP/2-capable proxy |
 | `:max_connections` | `1` | connections with HTTP/1.1. Raise it to the number of calls that you make at the same time. |
 | `:max_concurrent_requests` | as `:max_connections`, or 100 with HTTP/2 | |
 | `:max_batch_items` | `1_000` | commands in one request |

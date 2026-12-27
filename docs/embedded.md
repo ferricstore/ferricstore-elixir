@@ -20,9 +20,10 @@ emails = FerricStore.Queue.new(client, "email")
 :ok = FerricStore.close(client)
 ```
 
-The node is **ferricstore2**. It has everything about Flows: queues, workflows, queries, history,
-schedules, limits. It has **no key-value functions and no Pub/Sub**; those need the FerricStore
-(Elixir) server.
+The node is **ferricstore2**, the Rust workflow server. It has everything about Flows: queues,
+workflows, queries, history, schedules, children, forks, governance limits, budgets, and approvals.
+Like standalone `ferricstore2`, it is workflow-only and does not serve legacy key-value or Pub/Sub
+commands.
 
 ## Get the program
 

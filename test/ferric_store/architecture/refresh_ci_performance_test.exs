@@ -151,38 +151,39 @@ defmodule FerricStore.Architecture.RefreshCiPerformanceTest do
     refute topology_test =~ "monotonic_time"
   end
 
-  test "CI and release validate against the immutable released server contract" do
+  test "CI and release validate against the pinned ferricstore2 v0.2.15 binary" do
+    ensure_script =
+      File.read!(Path.expand("../../../scripts/ensure_ferricstore2.sh", __DIR__))
+
     integration_script =
       File.read!(Path.expand("../../../scripts/test_integration.sh", __DIR__))
 
-    version = "0.12.19"
-
-    assert [release_image] =
-             Regex.run(
-               ~r|quay\.io/ferricstore/ferricstore:#{version}@sha256:[0-9a-f]{64}|,
-               integration_script
-             )
+    assert ensure_script =~ ~s(VERSION="0.2.15")
+    assert ensure_script =~ "https://github.com/ferricstore/ferricstore2/releases/download"
+    assert ensure_script =~ "37864f9cf8dec43e931d04624c9edc54a7e101d4903fa6eb7cfab01432f4b28d"
+    assert ensure_script =~ "73c6ad5743bb9d234676bb400e32ca4fb057ee30ae1a4fdafb022389b0da961e"
+    assert ensure_script =~ "7caf21a2be2e09e9835d9aafe0f8ec8573987328b1c97f9ad93987b098742f6f"
+    assert ensure_script =~ "2576d1b453067dd47c78660c6e69a24f8ba109789d875fabe064433bf86aa061"
 
     refute File.exists?(Path.expand("../../../scripts/server_build_compat.patch", __DIR__))
+    refute File.exists?(Path.expand("../../../scripts/build_integration_server.sh", __DIR__))
 
     ci = File.read!(Path.expand("../../../.github/workflows/ci.yml", __DIR__))
     release = File.read!(Path.expand("../../../.github/workflows/release.yml", __DIR__))
 
-    assert ci =~ release_image
-    assert ci =~ "server-version: \"0.11.4\""
-    assert ci =~ "FERRICSTORE_TEST_IMAGE: ${{ matrix.image }}"
-    assert release =~ "FERRICSTORE_TEST_IMAGE: \"#{release_image}\""
-
     for source <- [ci, release] do
-      assert source =~ ~s|"$FERRICSTORE_TEST_IMAGE"|
+      assert source =~ "scripts/test_integration.sh"
+      assert source =~ "scripts/test_http_integration.sh"
+      refute source =~ "quay.io/ferricstore"
+      refute source =~ "ghcr.io/ferricstore"
+      refute source =~ "docker run"
       refute source =~ "repository: ferricstore/ferricstore"
       refute source =~ "scripts/build_integration_server.sh"
     end
 
-    assert integration_script =~ release_image
+    assert integration_script =~ "ensure_ferricstore2.sh"
+    refute integration_script =~ "docker"
     refute integration_script =~ "build_integration_server.sh"
-    assert integration_script =~ "mise exec -- mix run"
-    assert integration_script =~ "mise exec -- mix test"
   end
 
   test "branch CI does not duplicate the complete release gate on tag pushes" do
@@ -190,16 +191,6 @@ defmodule FerricStore.Architecture.RefreshCiPerformanceTest do
 
     assert workflow =~ ~s|push:\n    branches:\n      - "**"|
     assert workflow =~ "pull_request:"
-  end
-
-  test "the fallback integration build pins the reviewed FerricStore revision" do
-    build_script =
-      File.read!(Path.expand("../../../scripts/build_integration_server.sh", __DIR__))
-
-    assert build_script =~ "c87f31aecd16cd6d3884803f5bb00195fc523816"
-    assert build_script =~ "git -C \"$SERVER_SOURCE\" rev-parse HEAD"
-    refute build_script =~ "git apply"
-    refute build_script =~ "SERVER_PATCH"
   end
 
   test "connection capacity resumes only explicitly indexed waiting batches" do
@@ -288,10 +279,8 @@ defmodule FerricStore.Architecture.RefreshCiPerformanceTest do
     end
   end
 
-  test "CI exercises acknowledged connection responses through the KV benchmark" do
+  test "legacy KV benchmark retains explicit connect deadlines and is not run against ferricstore2 in CI" do
     benchmark = File.read!(Path.expand("../../../bench/kv_benchmark.exs", __DIR__))
-    benchmark_docs = File.read!(Path.expand("../../../docs/benchmark.md", __DIR__))
-    development_docs = File.read!(Path.expand("../../../docs/development.md", __DIR__))
 
     assert benchmark =~ "connect_timeout: 30_000"
     assert benchmark =~ "topology_refresh_timeout: 30_000"
@@ -303,15 +292,8 @@ defmodule FerricStore.Architecture.RefreshCiPerformanceTest do
           "../../../.github/workflows/release.yml"
         ] do
       workflow = workflow |> Path.expand(__DIR__) |> File.read!()
-
-      assert workflow =~ "mix run bench/kv_benchmark.exs"
-      assert workflow =~ "--batch 1"
-      assert workflow =~ "--min-throughput 100.0"
+      refute workflow =~ "mix run bench/kv_benchmark.exs"
     end
-
-    assert benchmark_docs =~ "--batch 1"
-    assert benchmark_docs =~ "--min-throughput 100.0"
-    assert development_docs =~ "acknowledged response benchmark"
   end
 
   test "the workflow benchmark uses configured deadlines throughout" do

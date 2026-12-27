@@ -131,5 +131,3 @@ A parent that is cancelled, or that runs past its `:max_active_ms`, takes its ch
 One call can start thousands. If nobody waits for them, they need not be children at all:
 `FerricStore.Flow.create_many/3` starts up to 100,000 Flows at once, and `:parent_flow_id` notes where
 they came from. List a family with `FerricStore.Flow.by_parent/3` and `FerricStore.Flow.by_root/3`.
-
-Waiting for children needs ferricstore2, or FerricStore 0.11.19 and newer.

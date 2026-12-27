@@ -78,9 +78,6 @@ end
 The id of a Flow is unique in its partition, not in its type. If two tests use the id `"r-1"` at the same time, make the id unique as well,
 or give each test a `:partition_key`.
 
-Key-value functions and Pub/Sub need the FerricStore server. In CI that is a container; the
-[quickstart](quickstart.md#start-a-server) has the command.
-
 ## Move the clock
 
 A retry after an hour need not take an hour. A node with `client_clock: true` believes the `:now_ms` of a call:

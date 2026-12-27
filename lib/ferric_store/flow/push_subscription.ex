@@ -98,7 +98,7 @@ defmodule FerricStore.Flow.PushSubscription do
   Returns `{:ok, subscription}`, or `{:error, reason}`:
 
     * `:flow_push_unsupported` - this server cannot push. Claim with `:block_ms` instead.
-    * `:claim_preference_unsupported` - `:prefer_partitions` needs ferricstore2 0.2.12 or newer.
+    * `:claim_preference_unsupported` - the server does not support `:prefer_partitions`.
     * `{:invalid_url_scheme, scheme}` - HTTP cannot push.
     * `{:invalid_push_subscription_params, values}` - `:subscription_id`,
       `:initial_credits` or `:max_batch` is not a number that fits.

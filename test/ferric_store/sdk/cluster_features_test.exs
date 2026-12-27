@@ -31,7 +31,7 @@ defmodule FerricStore.SDK.ClusterFeaturesTest do
     end
   end
 
-  test "cluster feature level commands use the 0.12.0 native opcodes" do
+  test "cluster feature level commands use their assigned native opcodes" do
     assert Opcodes.cluster_features() == 0x0311
     assert Opcodes.cluster_features_raise() == 0x0312
     assert Opcodes.read_only?(Opcodes.cluster_features())

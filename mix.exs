@@ -6,7 +6,8 @@ defmodule FerricStore.MixProject do
       app: :ferricstore_sdk,
       version: "0.23.0",
       elixir: "~> 1.20",
-      description: "Official Elixir SDK for FerricStore over native TCP and stateless HTTP.",
+      description:
+        "Official Elixir SDK for the Rust ferricstore2 workflow server over native TCP and stateless HTTP.",
       elixirc_paths: elixirc_paths(Mix.env()),
       package: package(),
       source_url: "https://github.com/ferricstore/ferricstore-elixir",
@@ -115,7 +116,7 @@ defmodule FerricStore.MixProject do
       licenses: ["Apache-2.0"],
       links: %{
         "GitHub" => "https://github.com/ferricstore/ferricstore-elixir",
-        "FerricStore" => "https://github.com/ferricstore/ferricstore"
+        "ferricstore2" => "https://github.com/ferricstore/ferricstore2"
       }
     ]
   end

@@ -38,7 +38,7 @@ end
 | --- | --- | --- |
 | It may work later: no answer, 503, a deadlock | **retry** | It waits, and is claimed again from the same state. |
 | It will never work: a wrong address, a stolen card | **fail** | It ends as `"failed"`, and the error stays readable. |
-| Nothing is wrong with the job, *you* cannot do it now: shutting down, rate limit | **release** | It goes back and costs no attempt. ferricstore2 0.2.11 or newer. |
+| Nothing is wrong with the job, *you* cannot do it now: shutting down, rate limit | **release** | It goes back and costs no attempt. |
 
 In a handler of `FerricStore.Workflow.Worker` that is `{:retry, error: reason}`,
 `{:fail, reason}` and `{:release, reason: "…"}`.

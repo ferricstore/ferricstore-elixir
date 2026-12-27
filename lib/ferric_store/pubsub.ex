@@ -6,7 +6,8 @@ defmodule FerricStore.PubSub do
   value. **A message that nobody listens to is lost**, and so is one that is sent while
   a listener is reconnecting. For work that must be done use `FerricStore.Queue`.
 
-  Needs the FerricStore (Elixir) server; ferricstore2 has only Flows.
+  Retained for semver compatibility only: `ferricstore2` is a workflow-only server and
+  does not support Pub/Sub commands.
 
       {:ok, session} = FerricStore.PubSub.open_session(url)
       {:ok, _} = FerricStore.PubSub.Session.subscribe(session, "prices")
@@ -21,7 +22,6 @@ defmodule FerricStore.PubSub do
   There are two kinds of channels. A message to a plain channel goes to every node of a
   cluster. A message to a *shard channel* stays on the node that holds the channel's
   name, which is cheaper in a large cluster. The two do not see each other's messages.
-  Shard channels need FerricStore 0.12 or newer.
   """
 
   alias FerricStore.Client

@@ -18,17 +18,11 @@ end
 mix deps.get
 ```
 
-## Start a server
+## Start `ferricstore2`
 
-There are two servers. Both keep Flows, the units of work that this page is about.
-
-| Server | Use it for |
-| --- | --- |
-| **ferricstore2** | Flows only. One program, which this SDK can start and stop for you. |
-| **FerricStore** | Flows, and also keys, hashes, lists, locks and Pub/Sub. Runs on its own, or as a cluster. |
-
-**ferricstore2, inside your application.** Download the program from the
-[releases](https://github.com/ferricstore/ferricstore2/releases), and say where it is:
+This SDK requires the Rust **`ferricstore2`** workflow server (`~> 0.2.15`). Download the
+program from the [releases](https://github.com/ferricstore/ferricstore2/releases) (Linux and
+macOS, x64 and arm64) and point `FERRICSTORE_BINARY` at it:
 
 ```bash
 VERSION=0.2.15 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
@@ -36,21 +30,18 @@ curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/
 export FERRICSTORE_BINARY=$PWD/ferricstore2-v$VERSION-$PLATFORM/ferricstore2
 ```
 
+**Inside your application (embedded):** `FerricStore.embedded/1` starts and stops
+`ferricstore2` as a child process of your Elixir application (see
+[An embedded node](embedded.md)):
+
 ```elixir
 {:ok, client} = FerricStore.embedded(data_dir: "./.ferricstore")
 ```
 
-[An embedded node](embedded.md) has the details.
-
-**FerricStore, in a container.** This SDK needs FerricStore `~> 0.11.4 or ~> 0.12.0`:
+**Or as a standalone server:**
 
 ```bash
-docker run --rm \
-  -e FERRICSTORE_PROTECTED_MODE=false \
-  -e FERRICSTORE_NATIVE_ADVERTISE_HOST=127.0.0.1 \
-  -e FERRICSTORE_NATIVE_ADVERTISE_PORT=6388 \
-  -p 6388:6388 \
-  quay.io/ferricstore/ferricstore:0.12.27
+"$FERRICSTORE_BINARY" --data-dir ./.ferricstore --host 127.0.0.1 --port 6388
 ```
 
 ```elixir
@@ -58,10 +49,8 @@ docker run --rm \
 "PONG" = FerricStore.ping(client)
 ```
 
-`FERRICSTORE_PROTECTED_MODE=false` lets anybody in who reaches the port. That is for
-your own machine only; see [Sign in](configuration.md#sign-in).
-
-Everything below is the same for both servers.
+Loopback without ACL users is for your own machine only; see [Sign in](configuration.md#sign-in)
+before exposing a server on a network.
 
 ## Put work into a queue
 

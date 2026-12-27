@@ -1,7 +1,7 @@
 # Concepts
 
 The words that the rest of the documentation uses, in the order in which you meet them.
-Everything here holds for both servers, FerricStore and ferricstore2.
+Everything here describes how this Elixir SDK works with the Rust `ferricstore2` workflow server.
 
 One Flow, from its start to its end:
 

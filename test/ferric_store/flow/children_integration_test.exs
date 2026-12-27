@@ -6,13 +6,6 @@ defmodule FerricStore.Flow.ChildrenIntegrationTest do
 
   @moduletag :integration
   @url System.get_env("FERRICSTORE_TEST_URL", "ferric://127.0.0.1:6388")
-  @server_version System.get_env("FERRICSTORE_TEST_SERVER_VERSION")
-
-  # Servers before 0.11.19 never make a parent claimable again once its child
-  # group resolves, so fan-in cannot finish there.
-  if @server_version && Version.compare(@server_version, "0.11.19") == :lt do
-    @moduletag skip: "fan-in needs FerricStore 0.11.19 or newer"
-  end
 
   if String.starts_with?(@url, ["http://", "https://"]) do
     @moduletag skip: "covered over the native protocol"

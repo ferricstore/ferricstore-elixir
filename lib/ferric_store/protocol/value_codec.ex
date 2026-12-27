@@ -118,8 +118,8 @@ defmodule FerricStore.Protocol.ValueCodec do
     end
   end
 
-  # Of several values for one key in an error frame the first counts: FerricStore 0.12.26
-  # and older send the code of a governance refusal, and then a general one (fixed in 0.12.27).
+  # Of several values for one key in an error frame, the first wins so duplicate
+  # error keys in governance refusals decode deterministically.
   defp decode_map(
          count,
          <<key_length::32, key::binary-size(key_length), rest::binary>>,

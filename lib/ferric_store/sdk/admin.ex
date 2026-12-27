@@ -4,8 +4,9 @@ defmodule FerricStore.SDK.Admin do
   settings.
 
   For operator tools and status pages. An application needs none of this. They need a
-  user with the right to run admin commands, and the FerricStore (Elixir) server;
-  ferricstore2 answers `cluster_role/3`, `cluster_promote/3` and `cluster_demote/3` only.
+  user with the right to run admin commands. On `ferricstore2`, `cluster_role/3`,
+  `cluster_promote/3`, and `cluster_demote/3` are supported; the remaining functions are
+  retained for semver compatibility only.
 
       {:ok, text} = FerricStore.SDK.Admin.cluster_health(client)
       healthy? = not String.contains?(text, "status: down")
@@ -172,7 +173,8 @@ defmodule FerricStore.SDK.Admin do
     Some corrections change how a node applies a write, so they stay off until every
     node has a version that knows them. `supported` is what this version knows, and
     `active` what is on. If `active` is lower after an upgrade of all nodes, raise it
-    with `cluster_features_raise/3`. Needs FerricStore 0.12.
+    with `cluster_features_raise/3`. Retained for semver compatibility only; unsupported
+    on `ferricstore2`.
 
     ## Examples
 
@@ -185,7 +187,8 @@ defmodule FerricStore.SDK.Admin do
     `:args` holds the new level as a text; `cluster_features/3` says which one the server
     supports. The server asks every node first and changes nothing if one of them does
     not know the level. Do it after the last node of an upgrade, and once for every new
-    cluster, which starts at level 0. Needs FerricStore 0.12.
+    cluster, which starts at level 0. Retained for semver compatibility only; unsupported
+    on `ferricstore2`.
 
     ## Examples
 

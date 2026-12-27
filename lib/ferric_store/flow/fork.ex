@@ -29,8 +29,6 @@ defmodule FerricStore.Flow.Fork do
   the partition `__flow_fork__:<group>`. They go away by themselves after 7 days.
 
   To run the Flow itself again from an earlier point, use `FerricStore.SDK.Flow.rewind/3`.
-
-  Needs ferricstore2, or FerricStore 0.12.25 and later.
   """
 
   import FerricStore.Flow.Payload.Normalize, only: [put_if_present: 3, stringify_map: 1]

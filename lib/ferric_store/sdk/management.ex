@@ -283,7 +283,7 @@ defmodule FerricStore.SDK.Management do
   Reads the state of the server for a status page, as a map.
 
   It holds `"health"`, with the number of shards, and `"capabilities"`, and nothing that
-  is secret. Needs the FerricStore (Elixir) server.
+  is secret. Retained for semver compatibility only; unsupported on `ferricstore2`.
 
   ## Examples
 
@@ -299,8 +299,8 @@ defmodule FerricStore.SDK.Management do
   @doc """
   Reads how many keys, bytes and Flows a namespace has, as a map.
 
-  A server that does not count returns `nil` for each number. Needs the FerricStore
-  (Elixir) server.
+  A server that does not count returns `nil` for each number. Retained for semver
+  compatibility only; unsupported on `ferricstore2`.
 
   ## Examples
 
@@ -317,9 +317,8 @@ defmodule FerricStore.SDK.Management do
   @doc """
   Searches Flows with the old command `FERRICSTORE.TELEMETRY FLOW_QUERY`.
 
-  Deprecated: use `FerricStore.Flow.query/3`, which both servers answer. An open-source
-  FerricStore answers this one with `{:ok, []}`, whatever Flows it has, and ferricstore2
-  does not have it.
+  Deprecated: use `FerricStore.Flow.query/3` (`FLOW.QUERY`) instead. `ferricstore2` does
+  not support `FERRICSTORE.TELEMETRY`.
 
   ## Examples
 
@@ -341,9 +340,8 @@ defmodule FerricStore.SDK.Management do
   @doc """
   Reads the history of a Flow with the old command `FERRICSTORE.TELEMETRY FLOW_HISTORY`.
 
-  Deprecated: use `FerricStore.Flow.history/3`, which both servers answer. An open-source
-  FerricStore answers this one with `{:ok, []}`, whatever the Flow went through, and
-  ferricstore2 does not have it.
+  Deprecated: use `FerricStore.Flow.history/3` (`FLOW.HISTORY`) instead. `ferricstore2`
+  does not support `FERRICSTORE.TELEMETRY`.
 
   ## Examples
 

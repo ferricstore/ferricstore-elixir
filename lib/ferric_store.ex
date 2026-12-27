@@ -1,24 +1,20 @@
 defmodule FerricStore do
   @moduledoc """
-  Connects to a FerricStore server and reads and writes keys.
+  Connects to a Rust `ferricstore2` workflow server.
 
-  FerricStore keeps two kinds of things, on disk before a call returns:
-
-    * **Flows** - units of work, such as a payment, an e-mail or a video to encode.
-      Workers take them, and the server hands a Flow to another worker when one
-      crashes. Start with `FerricStore.Queue` for jobs and `FerricStore.Workflow`
-      for work with several steps.
-    * **Keys and values** - strings, hashes, lists, sets and sorted sets, with the
-      functions of this module.
-
-  There are two servers. **FerricStore**, written in Elixir, has both. **ferricstore2**,
-  which can also run inside your application with `embedded/1`, has only Flows: there
-  the key-value functions return an error.
+  `ferricstore2` keeps **Flows** on disk before a call returns: units of work such as a
+  payment, an e-mail, or a video to encode. Workers claim them, and the server hands a
+  Flow to another worker when one crashes. Start with `FerricStore.Queue` for jobs and
+  `FerricStore.Workflow` for work with several steps, or run a local node inside your
+  application with `embedded/1`.
 
       {:ok, client} = FerricStore.start_link(url: "ferric://127.0.0.1:6388")
 
-      :ok = FerricStore.set(client, "session:8f2c", "user-42", ttl: 30 * 60_000)
-      "user-42" = FerricStore.get(client, "session:8f2c")
+      queue = FerricStore.Queue.new(client, "email")
+      "OK" = FerricStore.Queue.enqueue(queue, "welcome-42", payload: "ann@example.com")
+
+  Legacy key-value helpers remain on this module for semver compatibility, but
+  `ferricstore2` is a workflow-only server and returns an error for key-value commands.
 
   ## Results
 
@@ -287,21 +283,21 @@ defmodule FerricStore do
   defdelegate cancel_async(request), to: Client
 
   @doc """
-  The oldest FerricStore server this version of the SDK works with.
+  The oldest `ferricstore2` server this version of the SDK works with.
 
   ## Examples
 
       iex> FerricStore.minimum_server_version()
-      "0.11.4"
+      "0.2.15"
   """
   defdelegate minimum_server_version(), to: Compatibility
 
   @doc """
-  The FerricStore server versions this SDK is made for, as a `Version` requirement.
+  The `ferricstore2` server versions this SDK is made for, as a `Version` requirement.
 
   ## Examples
 
-      iex> Version.match?("0.12.19", FerricStore.server_version_requirement())
+      iex> Version.match?("0.2.15", FerricStore.server_version_requirement())
       true
   """
   defdelegate server_version_requirement(), to: Compatibility
@@ -347,8 +343,9 @@ defmodule FerricStore do
   @doc """
   Reads the value of a key. Returns `nil` when it is missing or expired.
 
-  Needs the FerricStore (Elixir) server; ferricstore2 has only Flows. This holds for
-  all functions from here on.
+  Retained for semver compatibility only: `ferricstore2` is a workflow-only server and
+  does not support key-value commands. This holds for all key-value functions from here
+  on.
 
   ## Examples
 

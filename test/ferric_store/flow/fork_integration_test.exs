@@ -1,5 +1,5 @@
 defmodule FerricStore.Flow.ForkIntegrationTest do
-  # FLOW.FORK against a live server; skipped on servers without it (< 0.12.25).
+  # FLOW.FORK against a live ferricstore2 server.
   use ExUnit.Case, async: false
 
   alias FerricStore.Flow
@@ -14,57 +14,52 @@ defmodule FerricStore.Flow.ForkIntegrationTest do
     {:ok, client: client, suffix: Integer.to_string(System.unique_integer([:positive]))}
   end
 
-  # A server with FLOW.FORK reads an unknown group as an empty one.
-  defp fork_supported?(client, suffix) do
-    match?({:ok, %{arms: arms}} when arms == %{}, Fork.get(client, "probe-" <> suffix))
-  end
-
   test "forks a run into an arm only fork claims see", %{client: client, suffix: suffix} do
-    if fork_supported?(client, suffix) do
-      type = "ex-fork-" <> suffix
-      id = "page-" <> suffix
-      group = "bench-" <> suffix
+    assert {:ok, %{arms: %{}}} = Fork.get(client, "probe-" <> suffix)
 
-      assert Flow.create(client, id, type: type, state: "lettering", payload: "request-v1") in [
-               :ok,
-               "OK"
-             ]
+    type = "ex-fork-" <> suffix
+    id = "page-" <> suffix
+    group = "bench-" <> suffix
 
-      [{event, _fields} | _] = history_events(client, id)
+    assert Flow.create(client, id, type: type, state: "lettering", payload: "request-v1") in [
+             :ok,
+             "OK"
+           ]
 
-      assert {:ok, fork} =
-               Fork.fork(client, id, to_event: event, group: group, arm: "b", count: 2)
+    [{event, _fields} | _] = history_events(client, id)
 
-      assert fork.type == type <> "#fork:" <> group <> ":b"
-      assert length(fork.ids) == 2
+    assert {:ok, fork} =
+             Fork.fork(client, id, to_event: event, group: group, arm: "b", count: 2)
 
-      # A live claim of the type takes the source, still due, and never a fork.
-      assert [live] =
-               Flow.claim_due(client, type,
-                 worker: "live",
-                 state: "lettering",
-                 limit: 10,
-                 include_record: true
-               )
+    assert fork.type == type <> "#fork:" <> group <> ":b"
+    assert length(fork.ids) == 2
 
-      assert live["id"] == id
+    # A live claim of the type takes the source, still due, and never a fork.
+    assert [live] =
+             Flow.claim_due(client, type,
+               worker: "live",
+               state: "lettering",
+               limit: 10,
+               include_record: true
+             )
 
-      claimed =
-        Flow.claim_due(client, type,
-          worker: "bench",
-          state: "lettering",
-          fork_group: group,
-          fork_arm: "b",
-          limit: 10,
-          include_record: true
-        )
+    assert live["id"] == id
 
-      assert length(claimed) == 2
+    claimed =
+      Flow.claim_due(client, type,
+        worker: "bench",
+        state: "lettering",
+        fork_group: group,
+        fork_arm: "b",
+        limit: 10,
+        include_record: true
+      )
 
-      assert {:ok, %{arms: %{"b" => %{counts: %{"running" => 2}}}}} = Fork.get(client, group)
-      assert {:ok, %{cancelled: cancelled}} = Fork.cancel(client, group)
-      assert Enum.sort(cancelled) == Enum.sort(fork.ids)
-    end
+    assert length(claimed) == 2
+
+    assert {:ok, %{arms: %{"b" => %{counts: %{"running" => 2}}}}} = Fork.get(client, group)
+    assert {:ok, %{cancelled: cancelled}} = Fork.cancel(client, group)
+    assert Enum.sort(cancelled) == Enum.sort(fork.ids)
   end
 
   defp history_events(client, id) do

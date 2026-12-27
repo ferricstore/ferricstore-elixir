@@ -29,8 +29,7 @@ defmodule FerricStore.PubSubTest do
     assert :ignore = Message.decode(%{"event" => "TOPOLOGY_CHANGED"})
   end
 
-  # Frames as FerricStore 0.12.19 sends them: a PUBSUB_MESSAGE event whose
-  # payload holds the message.
+  # Decodes legacy PUBSUB_MESSAGE event frames whose payload holds the message.
   test "decodes the server's PUBSUB_MESSAGE event frames" do
     assert {:ok, %Message{kind: :message, channel: "ch1", pattern: nil, payload: "hello"}} =
              Message.decode(%{

@@ -125,4 +125,4 @@ end
 ```
 
 A *group* is one experiment, an *arm* one of the ways that it tries. The copies go away after 7 days, or give them
-a `:ttl_ms`. Needs ferricstore2, or FerricStore 0.12.25 and newer. `FerricStore.Flow.Fork` has the rest.
+a `:ttl_ms`. `FerricStore.Flow.Fork` has the rest.

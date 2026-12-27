@@ -1,26 +1,34 @@
 defmodule FerricStore.Architecture.HTTPIntegrationReleaseContractTest do
   use ExUnit.Case, async: true
 
-  test "CI and release require authenticated TLS HTTP integration" do
+  test "CI and release require authenticated TLS HTTP/1.1 integration against ferricstore2 v0.2.15" do
+    ensure_script = File.read!("scripts/ensure_ferricstore2.sh")
     runner = File.read!("scripts/test_http_integration.sh")
 
-    runner
-    |> String.split("\n")
-    |> Enum.filter(&String.contains?(&1, "quay.io/ferricstore/ferricstore:"))
-    |> Enum.each(&assert String.contains?(&1, "@sha256:"))
+    for required <- [
+          ~s(VERSION="0.2.15"),
+          "37864f9cf8dec43e931d04624c9edc54a7e101d4903fa6eb7cfab01432f4b28d",
+          "73c6ad5743bb9d234676bb400e32ca4fb057ee30ae1a4fdafb022389b0da961e",
+          "7caf21a2be2e09e9835d9aafe0f8ec8573987328b1c97f9ad93987b098742f6f",
+          "2576d1b453067dd47c78660c6e69a24f8ba109789d875fabe064433bf86aa061"
+        ] do
+      assert ensure_script =~ required
+    end
 
     for required <- [
-          "FERRICSTORE_HTTP_TLS_ENABLED=true",
+          "ensure_ferricstore2.sh",
+          "--http-tls-enabled true",
+          "--http-tls-cert-file",
+          "--http-tls-key-file",
           "FERRICSTORE_USERNAME",
           "FERRICSTORE_PASSWORD",
           "FERRICSTORE_CA_FILE",
-          "@sha256:",
+          "FERRICSTORE_HTTP2=false",
           "chmod 700",
           "chmod 600",
           ~s(rm -f "$tls_dir/ca.key"),
-          "source=$tls_dir/server.key,target=/tls/server.key,readonly",
           "sdk-http-denied",
-          "ACL authorization probe unexpectedly allowed SET",
+          "ACL authorization probe unexpectedly allowed FLOW.CREATE",
           "unauthenticated HTTP request returned",
           "client_integration_test.exs",
           "worker_integration_test.exs"
@@ -28,16 +36,24 @@ defmodule FerricStore.Architecture.HTTPIntegrationReleaseContractTest do
       assert runner =~ required
     end
 
+    for forbidden <- ["docker", "quay.io/ferricstore", "ghcr.io/ferricstore", "bin/ferricstore"] do
+      refute runner =~ forbidden
+    end
+
     for workflow <- [".github/workflows/ci.yml", ".github/workflows/release.yml"] do
       contents = File.read!(workflow)
+      assert contents =~ "scripts/test_integration.sh"
       assert contents =~ "scripts/test_http_integration.sh"
-      assert contents =~ "@sha256:"
       assert contents =~ "mix hex.audit"
 
-      contents
-      |> String.split("\n")
-      |> Enum.filter(&String.contains?(&1, "quay.io/ferricstore/ferricstore:"))
-      |> Enum.each(&assert String.contains?(&1, "@sha256:"))
+      for forbidden <- [
+            "quay.io/ferricstore",
+            "ghcr.io/ferricstore",
+            "docker run",
+            "bench/kv_benchmark.exs"
+          ] do
+        refute contents =~ forbidden
+      end
     end
 
     assert File.read!("mix.exs") =~ ~s({:bandit, "~> 1.13", only: :test})

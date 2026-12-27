@@ -3,8 +3,9 @@ defmodule FerricStore.SDK.KV do
   Stores and reads keys: strings, hashes, lists, sets, sorted sets, locks, rate
   limits and cached results.
 
-  **Needs the FerricStore (Elixir) server; ferricstore2 has only Flows.** On a
-  ferricstore2 or embedded node these functions return an error.
+  **Retained for semver compatibility only: `ferricstore2` is a workflow-only server
+  (Flows only).** Against `ferricstore2` or an embedded node these functions return an
+  error.
 
   Use this module when you want `{:ok, value}` and `{:error, reason}` back and all
   options of a command. `FerricStore` has the most common ones in a shorter form
