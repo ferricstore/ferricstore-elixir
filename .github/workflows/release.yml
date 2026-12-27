@@ -15,8 +15,6 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    env:
-      FERRICSTORE_TEST_IMAGE: "quay.io/ferricstore/ferricstore:0.12.19@sha256:91364b8a9f1e20fc530154068c9a0dedbf11b2d134b92692b258feeb784eff7d"
     steps:
       - uses: actions/checkout@v5
       - uses: erlef/setup-beam@v1
@@ -49,36 +47,12 @@ jobs:
           --max-count-decode-reductions 1000
           --max-raw-validation-reductions 300
       - run: mix hex.build
-      - name: Start FerricStore
-        run: >-
-          docker run --detach --rm --name ferricstore-sdk-contract
-          --env FERRICSTORE_PROTECTED_MODE=false
-          --env FERRICSTORE_FLOW_SCHEDULER_ENABLED=false
-          --env FERRICSTORE_NATIVE_ENABLED=true
-          --env FERRICSTORE_NATIVE_BIND=0.0.0.0
-          --env FERRICSTORE_NATIVE_PORT=6388
-          --env FERRICSTORE_NATIVE_ADVERTISE_HOST=127.0.0.1
-          --env FERRICSTORE_NATIVE_ADVERTISE_PORT=6388
-          --publish 6388:6388 "$FERRICSTORE_TEST_IMAGE"
-      - run: |
-          for i in {1..60}; do
-            mix run -e 'client = FerricStore.connect!(url: "ferric://127.0.0.1:6388"); FerricStore.ping(client); FerricStore.close(client)' && exit 0
-            sleep 1
-          done
-          exit 1
-      - run: mix test --only integration
-      - name: End-to-end acknowledged response benchmark
-        run: >-
-          mix run bench/kv_benchmark.exs
-          --url ferric://127.0.0.1:6388 --command set
-          --requests 1000 --batch 1 --clients 4
-          --value-bytes 32 --min-throughput 100.0
-      - name: Stop FerricStore
-        if: always()
-        run: docker stop ferricstore-sdk-contract || true
-      - name: Run authenticated TLS HTTP integration
-        env:
-          FERRICSTORE_TEST_IMAGE: "quay.io/ferricstore/ferricstore:0.12.19@sha256:91364b8a9f1e20fc530154068c9a0dedbf11b2d134b92692b258feeb784eff7d"
+      - name: Native TCP integration against ferricstore2 v0.2.15
+        run: scripts/test_integration.sh
+      - name: Embedded-node documentation examples
+        run: |
+          FERRICSTORE_BINARY="$(scripts/ensure_ferricstore2.sh)" mix test --only embedded_node
+      - name: Run authenticated TLS HTTP/1.1 integration
         run: scripts/test_http_integration.sh
 
   publish:

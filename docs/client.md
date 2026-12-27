@@ -23,11 +23,11 @@ There is one client, and all modules take it. Start one for the application, and
 | to look at Flows, change them, or claim them yourself | `FerricStore.Flow` | [Concepts](concepts.md) |
 | schedules, limits, budgets, approvals, effects | `FerricStore.SDK.Flow` | [Schedules](schedules.md), [Limits](governance.md) |
 | to try a step again with other code | `FerricStore.Flow.Fork` | [History](history.md) |
-| keys, hashes, lists, sets | `FerricStore` | [Key-value stores](key-value.md) |
-| locks, rate limits, a shared computation | `FerricStore.SDK.KV` | [Key-value stores](key-value.md) |
-| to tell processes something now | `FerricStore.PubSub` | [Key-value stores](key-value.md#publish-and-subscribe) |
-| users, namespaces, quotas | `FerricStore.SDK.Management` | [below](#administration) |
-| the state of the server and the cluster | `FerricStore.SDK.Admin` | [below](#administration) |
+| legacy keys, hashes, lists, sets (unsupported on `ferricstore2`) | `FerricStore` | [Key-value stores](key-value.md) |
+| legacy locks, rate limits, cache helpers (unsupported on `ferricstore2`) | `FerricStore.SDK.KV` | [Key-value stores](key-value.md) |
+| legacy Pub/Sub helpers (unsupported on `ferricstore2`) | `FerricStore.PubSub` | [Key-value stores](key-value.md#publish-and-subscribe) |
+| users and server capabilities | `FerricStore.SDK.Management` | [below](#administration) |
+| cluster role (`cluster_role/3`, `cluster_promote/3`, `cluster_demote/3`) | `FerricStore.SDK.Admin` | [below](#administration) |
 | invocations of an Enterprise server | `FerricStore.SDK.Invocation` | [below](#invocations) |
 | a node inside your application | `FerricStore.Embedded` | [An embedded node](embedded.md) |
 
@@ -89,8 +89,8 @@ functions do not know yet.
 
 ## Events of the server
 
-A FerricStore (Elixir) server can tell when a Flow becomes due; ferricstore2 cannot. The events are messages to the process that
-asked:
+`FerricStore.SDK.subscribe_events/3` and `await_event/2` are retained for semver compatibility,
+but `ferricstore2` does not emit server events (`subscribe_events/3` returns an error):
 
 ```elixir
 {:ok, _reply} = FerricStore.SDK.subscribe_events(client, ["FLOW_WAKE"])
@@ -101,8 +101,8 @@ case FerricStore.SDK.await_event(client, 100) do
 end
 ```
 
-They are hints: one can be lost with a connection. The workers do not need them. To have the server send you the Flows themselves,
-see [Push subscriptions](push.md).
+To have `ferricstore2` push Flows directly to a worker with low latency, see
+[Push subscriptions](push.md), or use `claim_opts: [block_ms: 5_000]`.
 
 ## Administration
 

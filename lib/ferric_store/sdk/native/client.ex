@@ -114,7 +114,7 @@ defmodule FerricStore.SDK.Native.Client do
   @doc """
   Asks the server to tell this process about events. See `FerricStore.SDK.subscribe_events/3`.
 
-  Needs the FerricStore (Elixir) server.
+  Retained for semver compatibility; unsupported on `ferricstore2`.
 
   ## Examples
 

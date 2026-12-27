@@ -9,7 +9,7 @@ defmodule FerricStore.CommandRouting do
       iex> FerricStore.CommandRouting.route_keys("MSET", ["price:mug", "9.90", "price:cup", "4.50"])
       ["price:mug", "price:cup"]
 
-  It knows the commands of FerricStore 0.12.16. For another command it finds no keys.
+  It knows the standard command routing table. For another command it finds no keys.
   """
 
   alias FerricStore.CommandRouting.Catalog

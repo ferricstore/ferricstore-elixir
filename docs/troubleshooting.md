@@ -72,9 +72,9 @@ check off.
 401: no user, or a wrong password. The HTTP port wants a user with each request. 413: the request is larger than the server takes, 1 MiB
 unless its `FERRICSTORE_HTTP_MAX_BODY_BYTES` says otherwise.
 
-### `unknown command` for `get`, `set` or `publish`
+### `not supported by this server` / `unknown command` for `get`, `set` or `publish`
 
-The server is ferricstore2, which has only Flows. Keys and Pub/Sub need FerricStore; see [Key-value stores](key-value.md).
+`ferricstore2` is a workflow-only server (Flows only) and does not support legacy key-value or Pub/Sub commands; see [Key-value stores](key-value.md).
 
 ## Work does not start
 

@@ -1,7 +1,7 @@
 # FerricStore Elixir SDK: guides
 
-FerricStore keeps work and data on disk, so that neither is lost when a process or a machine is. This SDK lets an Elixir application
-put work in, do it, and look at it.
+The Rust `ferricstore2` workflow server keeps Flows on disk, so that work is never lost when a process or machine crashes. This Elixir SDK lets an application
+put work in, process it with durable queues and workflows, and query its state and history.
 
 New here? Read the [quickstart](quickstart.md), then the [concepts](concepts.md). After that, go to the guide for your problem.
 
@@ -29,7 +29,7 @@ New here? Read the [quickstart](quickstart.md), then the [concepts](concepts.md)
 
 ## Keep data
 
-  * [Key-value stores](key-value.md) - keys, hashes, lists, sets, locks, rate limits, caches, Pub/Sub. FerricStore server only.
+  * [Key-value stores](key-value.md) - legacy key-value and Pub/Sub client helpers retained for semver compatibility (unsupported on `ferricstore2`).
 
 ## Connect
 
@@ -43,18 +43,11 @@ New here? Read the [quickstart](quickstart.md), then the [concepts](concepts.md)
   * [Testing your application](testing.md) - handlers without a server, a real node in the test run, a clock that you move.
   * [Troubleshooting](troubleshooting.md) - by what you see.
 
-## Two servers
+## Server
 
-| | ferricstore2 | FerricStore |
-| --- | --- | --- |
-| Flows: queues, workflows, queries, schedules, limits | yes | yes |
-| Keys, hashes, lists, sets, locks, Pub/Sub | no | yes |
-| Inside your application | yes, [embedded](embedded.md) | no |
-| Handing work back without an attempt, `drain/2` | yes, from 0.2.11 | no |
-
-The functions are the same for both. Where a function needs one of them, or a newer version, its description says so.
+This SDK targets the Rust **`ferricstore2`** (`v0.2.15`) workflow server. It runs either standalone (native TCP and HTTP/1.1 with TLS) or inside your application via [An embedded node](embedded.md), and provides Flows: queues, workflows, queries, schedules, children, forks, governance limits, budgets, approvals, push subscriptions, and zero-attempt worker drain/release.
 
 ## For those who work on the SDK
 
-  * [Development](development.md) - checks, tests against real servers, rules of the code.
+  * [Development](development.md) - checks, tests against `ferricstore2`, rules of the code.
   * [Benchmarks](benchmark.md) - how speed is measured.

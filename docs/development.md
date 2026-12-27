@@ -1,6 +1,6 @@
 # Development
 
-For those who change the SDK itself: what to run before a pull request, the tests against real servers, and the rules that the tests enforce.
+For those who change the SDK itself: what to run before a pull request, the tests against `ferricstore2`, and the rules that the tests enforce.
 
 ## Before a pull request
 
@@ -26,37 +26,36 @@ These need no server. CI runs the same, with more limits on the first benchmark.
 The coverage gate is 70% and only goes up: new code must not lower it, and it is raised when tests cover more. Only generated `Inspect`
 implementations are left out of the report.
 
-## Tests against a FerricStore server
+## Tests against `ferricstore2`
 
 ```bash
 scripts/test_integration.sh
 ```
 
-The script starts the FerricStore 0.12.19 image in Docker, waits until it answers, runs `mix test --only integration`, and removes the container.
-`FERRICSTORE_TEST_IMAGE` takes another image, and `FERRICSTORE_TEST_PORT` another port:
+The script ensures `ferricstore2 v0.2.15` is available via `scripts/ensure_ferricstore2.sh` (using `FERRICSTORE_BINARY` if set, otherwise downloading and SHA-256 verifying the pinned release binary), starts it natively, waits until it answers, runs `mix test --only integration`, and stops the server.
+`FERRICSTORE_BINARY` takes another binary path, and `FERRICSTORE_TEST_PORT` another port:
 
 ```bash
 FERRICSTORE_TEST_PORT=6389 scripts/test_integration.sh
 ```
 
-The same tests over HTTP, with TLS and a user who signs in:
+The same contract over HTTP/1.1, with TLS and a user who signs in:
 
 ```bash
-FERRICSTORE_TEST_IMAGE=quay.io/ferricstore/ferricstore:0.12.19@sha256:91364b8a9f1e20fc530154068c9a0dedbf11b2d134b92692b258feeb784eff7d \
-  scripts/test_http_integration.sh
+scripts/test_http_integration.sh
 ```
 
-This script makes a certificate authority of its own, checks that nobody gets in without signing in and that a user with few rights is refused a `SET`, and sets
-`FERRICSTORE_USERNAME`, `FERRICSTORE_PASSWORD` and `FERRICSTORE_CA_FILE` for the tests. Tests that need a connection of their own run only over the native
+This script starts `ferricstore2 v0.2.15` with HTTPS enabled, makes a certificate authority of its own, bootstraps ACL users via `POST /v1/commands`, checks that nobody gets in without signing in and that a user with few rights is refused a `FLOW.CREATE`, and sets
+`FERRICSTORE_USERNAME`, `FERRICSTORE_PASSWORD`, `FERRICSTORE_CA_FILE`, and `FERRICSTORE_HTTP2=false` for the tests. Tests that need a connection of their own run only over the native
 transport.
 
-## Tests against a ferricstore2 node
+## Embedded-node and documentation example tests
 
 ```bash
-FERRICSTORE_BINARY=/opt/ferricstore2/ferricstore2 mix test --only embedded_node
+FERRICSTORE_BINARY="$(scripts/ensure_ferricstore2.sh)" mix test --only embedded_node
 ```
 
-They start their own node, on a free port and in a temporary directory. Without the program they do not run.
+They start their own `ferricstore2` node on a free port in a temporary directory and run every Flow, queue, workflow, and guide example.
 
 ## Documentation
 
@@ -67,8 +66,7 @@ The documentation is part of the tests:
 | `test/ferric_store/architecture/documentation_completeness_test.exs` | a public module, function, type, callback or struct field has no text, or a public function or module has no example |
 | `test/ferric_store/architecture/documentation_examples_test.exs` | an example in a comment, a guide or the README does not compile, or calls something that is not there |
 | `test/ferric_store/doctest_test.exs` | an `iex>` example gives another result |
-| `test/ferric_store/documentation_server_run_test.exs` | an example for keys, Pub/Sub or administration does not do what it shows. Runs with the integration tests. |
-| `test/ferric_store/documentation_flow_run_test.exs` | the same for Flows and for the guides. Runs with `--only embedded_node`. |
+| `test/ferric_store/documentation_flow_run_test.exs` | an example for Flows or the guides does not do what it shows. Runs with `--only embedded_node`. |
 
 How to write one:
 
@@ -127,9 +125,8 @@ The hot path is:
 - `lib/ferric_store/transport/socket.ex`
 - `lib/ferric_store/flow.ex`
 - `bench/queue_benchmark.exs`
-- `bench/kv_benchmark.exs`
 
-CI also runs the acknowledged response benchmark from [Benchmarks](benchmark.md) against the server, and fails below its lowest
-throughput.
+CI enforces both offline benchmark gates (`bench/sdk_hot_path_benchmark.exs` and
+`bench/flow_query_client_benchmark.exs`) on every pull request and release.
 
-The workflow benchmark is noisy in the first seconds after the server in Docker has started. Wait a little before you believe a number.
+The workflow benchmark can be noisy in the first seconds after `ferricstore2` starts. Wait a moment before recording numbers.

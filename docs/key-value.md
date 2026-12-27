@@ -1,10 +1,12 @@
-# Key-value stores
+# Key-value stores (legacy compatibility)
 
-For data that many processes share and that must be read in a moment: sessions, carts,
-counters, cached pages, locks, limits. Every write is on disk before the call returns.
+**`ferricstore2` is a workflow-only server (Flows only).** These key-value and Pub/Sub client
+modules (`FerricStore` KV functions, `FerricStore.SDK.KV`, `FerricStore.PubSub`) are retained in
+this SDK for semver compatibility only. Against `ferricstore2` (standalone or embedded), these
+commands return an error (`not supported by this server`).
 
-**This page needs the FerricStore (Elixir) server; ferricstore2 has only Flows.** On a
-ferricstore2 or embedded node these functions return an error.
+For durable background work, state machines, locks/limits, and coordination on `ferricstore2`,
+use [Queues](queues.md), [Workflows](workflow.md), and [Limits, budgets and approvals](governance.md).
 
 ```elixir
 {:ok, client} = FerricStore.start_link(url: "ferric://127.0.0.1:6388")
@@ -239,6 +241,6 @@ a [queue](queues.md). `FerricStore.PubSub` has patterns, streams and channels of
 | `{:retry_failed, _, {:busy, details}}` | The server has too much to do. Wait `details["retry_after_ms"]`, then try again. |
 | `{:retry_failed, _, {:connect_failed, _}}` | The server cannot be reached. Nothing was done; try again later. |
 | `:timeout`, `{:transport_failed, _}` | The write may have happened. Repeat it if doing it twice is harmless. |
-| `unknown command` | The server is a ferricstore2 node. |
+| `not supported by this server` / `unknown command` | `ferricstore2` is workflow-only and does not support KV or Pub/Sub commands. |
 
 `FerricStore` puts the reason into `error.raw`; `FerricStore.SDK.KV` returns it as it is.

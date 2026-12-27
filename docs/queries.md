@@ -203,9 +203,7 @@ Payloads, results and errors are never in an answer. Read them with `FerricStore
 
 ## Is the answer up to date?
 
-On ferricstore2, yes: a Flow is in the answer as soon as its write has returned. On FerricStore queries read an index that
-is written a little later, so a new Flow can be missing for a second or two; `result.quality.freshness` says which it is. To
-check a write, use `FerricStore.Flow.get/3`.
+Yes: on `ferricstore2`, a Flow is in the query answer as soon as its write has returned. To check a single Flow by id, `FerricStore.Flow.get/3` is the cheapest call.
 
 ## Why is it slow?
 

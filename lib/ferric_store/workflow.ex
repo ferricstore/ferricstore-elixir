@@ -515,7 +515,7 @@ defmodule FerricStore.Workflow do
 
   For a worker that has to stop, or an account at its rate limit. Options are those of
   `FerricStore.Flow.release/3`: `:lease_token` and `:fencing_token` from the job are
-  required, `:partition_key` if it has one. Needs ferricstore2 0.2.11 or newer.
+  required, `:partition_key` if it has one.
 
   Returns `"OK"` or `{:error, error}`.
 

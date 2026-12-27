@@ -1234,8 +1234,7 @@ defmodule FerricStore.SDK.Flow do
     thing that it starts, and gives it back with `limit_release/3`. Credits of a process that
     dies come back when its lease runs out.
 
-    To limit how many Flows of a type run at once, set a limit in the policy; see `policy_set/3`
-    (needs ferricstore2, or FerricStore 0.12.27 or newer).
+    To limit how many Flows of a type run at once, set a limit in the policy; see `policy_set/3`.
 
       * `:scope` - the name of the limit. Required.
       * `:shard_id` - who is asking: a number from 0, below the number of shards of the server.
@@ -1385,7 +1384,7 @@ defmodule FerricStore.SDK.Flow do
     """,
     release: """
     Hands a claimed Flow back without spending an attempt. The same as
-    `FerricStore.Flow.release/3`, with the fields as a map. Needs ferricstore2 0.2.11 or newer.
+    `FerricStore.Flow.release/3`, with the fields as a map.
 
     Takes `:id`, `:lease_token` and `:fencing_token`, all required, `:partition_key`,
     `:reason` and `:run_at_ms`. Returns `{:ok, "OK"}`.
@@ -1403,7 +1402,7 @@ defmodule FerricStore.SDK.Flow do
     """,
     release_many: """
     Hands many claimed Flows back at once. The same as `FerricStore.Flow.release_many/3`, with
-    the fields as a map. Needs ferricstore2 0.2.11 or newer.
+    the fields as a map.
 
     Takes `:items` as in `complete_many/3` (required), `:partition_key`, `:independent`,
     `:reason` and `:run_at_ms`. Returns `{:ok, "OK"}`, or `{:ok, answers}` with `"ok"` or

@@ -1,36 +1,37 @@
 defmodule FerricStore.Compatibility do
   @moduledoc """
-  Which FerricStore servers this version of the SDK works with.
+  Which `ferricstore2` servers this version of the SDK works with.
 
-  SDK 0.23.0 requires server `~> 0.11.4 or ~> 0.12.0`, and speaks version 1 of the
-  native protocol. The versions of ferricstore2 count for themselves; features that need
-  one say so in their documentation.
+  SDK 0.23.0 requires `ferricstore2` `~> 0.2.15`, and speaks version 1 of the
+  native protocol.
 
-      "0.11.4" = FerricStore.Compatibility.minimum_server_version()
+      "0.2.15" = FerricStore.Compatibility.minimum_server_version()
   """
 
-  @minimum_server_version "0.11.4"
-  @server_version_requirement "~> 0.11.4 or ~> 0.12.0"
+  @minimum_server_version "0.2.15"
+  @server_version_requirement "~> 0.2.15"
   @protocol_version 1
 
   @doc """
-  The oldest FerricStore server this version of the SDK works with.
+  The oldest `ferricstore2` server this version of the SDK works with.
 
   ## Examples
 
       iex> FerricStore.Compatibility.minimum_server_version()
-      "0.11.4"
+      "0.2.15"
   """
   @spec minimum_server_version() :: binary()
   def minimum_server_version, do: @minimum_server_version
 
   @doc """
-  The supported server versions as a `Version` requirement, for a check at start-up.
+  The supported `ferricstore2` server versions as a `Version` requirement, for a check at start-up.
 
   ## Examples
 
       iex> requirement = FerricStore.Compatibility.server_version_requirement()
-      iex> Version.match?("0.10.0", requirement)
+      iex> Version.match?("0.2.15", requirement)
+      true
+      iex> Version.match?("0.2.14", requirement)
       false
   """
   @spec server_version_requirement() :: binary()

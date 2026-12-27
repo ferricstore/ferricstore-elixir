@@ -147,8 +147,7 @@ defmodule FerricStore.ProtocolTest do
              )
   end
 
-  # FerricStore 0.12.26 sends the code of a governance refusal twice in error
-  # frames, the second time as a general "error".
+  # Duplicate "code" keys in governance refusal error frames take the first value.
   test "takes the first value for duplicate map keys in error response frames" do
     encoded =
       <<6, 3::32, 4::32, "code", Protocol.encode_value("GOVERNANCE_LIMIT_EXCEEDED")::binary,

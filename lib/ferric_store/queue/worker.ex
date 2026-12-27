@@ -67,8 +67,7 @@ defmodule FerricStore.Queue.Worker do
   A worker that its supervisor stops claims no more, hands the jobs that it has not started
   back, and lets running handlers finish for up to `:drain_timeout`. After that they get a
   `:shutdown`, and their jobs go back too. The child specification gives it the time for
-  that. Handing back needs ferricstore2 0.2.11 or newer; elsewhere those jobs wait for their
-  lease to end.
+  that.
 
   `drain/2` does the same at a moment that you choose, and says how many jobs went back. A
   worker also stops when the process that started it ends.
@@ -78,12 +77,11 @@ defmodule FerricStore.Queue.Worker do
   A failed claim is tried again after `:poll_interval`, also while the server is away, and
   logged when the reason is a new one. A completion that fails is sent again at the next
   turn; one that the server refuses, since the job is not the worker's any more, is logged.
-  The worker stops with `{:claim_refused, error}` when the server does not know
-  `:prefer_partitions`, which needs ferricstore2 0.2.12 or newer.
+  The worker stops with `{:claim_refused, error}` when the server refuses
+  `:prefer_partitions`.
 
-  When a policy limits how many jobs may run (ferricstore2, or FerricStore 0.12.27 or
-  newer), a claim for more than there are places is refused as a whole. The worker then asks
-  for as many as may run, and for one.
+  When a policy limits how many jobs may run, a claim for more than there are places is
+  refused as a whole. The worker then asks for as many as may run, and for one.
 
   ## Fields
 
@@ -214,9 +212,7 @@ defmodule FerricStore.Queue.Worker do
 
   Returns `{:ok, %{released: count, timed_out: boolean}}`. `:timed_out` is `true` when
   handlers were stopped. A job whose lease ran out is not counted. `{:error, reason}` comes
-  after all the rest is done; the jobs it is about wait for their lease to end. That is so
-  for every job on a server that cannot release, which is any before ferricstore2 0.2.11
-  and FerricStore.
+  after all the rest is done; any jobs that could not be released wait for their lease to end.
 
   A worker that waits at the server with `:block_ms` hears of the drain when that wait ends,
   so this may take that much longer.

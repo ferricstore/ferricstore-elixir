@@ -87,8 +87,7 @@ defmodule FerricStore.Workflow.Worker do
   A worker that its supervisor stops claims no more, hands the Flows that it has not started
   back, and lets running handlers finish for up to `:drain_timeout`. After that they get a
   `:shutdown`, and their Flows go back too. The child specification gives it the time for
-  that. Handing back needs ferricstore2 0.2.11 or newer; elsewhere those Flows wait for their
-  lease to end.
+  that.
 
   `drain/2` does the same at a moment that you choose, and says how many Flows went back. A
   worker also stops when the process that started it ends.
@@ -98,11 +97,10 @@ defmodule FerricStore.Workflow.Worker do
   A failed claim is tried again after `:poll_interval`, also while the server is away, and
   logged when the reason is a new one. So is every Flow whose outcome the server refuses,
   since it is not the worker's any more. The worker stops with `{:claim_refused, error}` when
-  the server does not know `:prefer_partitions`, which needs ferricstore2 0.2.12 or newer.
+  the server refuses `:prefer_partitions`.
 
-  When a policy limits how many Flows may run (ferricstore2, or FerricStore 0.12.27 or
-  newer), a claim for more than there are places is refused as a whole. The worker then asks
-  for as many as may run, and for one.
+  When a policy limits how many Flows may run, a claim for more than there are places is
+  refused as a whole. The worker then asks for as many as may run, and for one.
 
   ## Fields
 
@@ -322,8 +320,8 @@ defmodule FerricStore.Workflow.Worker do
   end
 
   # A claim for one state also brings Flows whose lease ran out in any other, so the
-  # state that the Flow is in decides. Without a handler here it goes back there. That
-  # is a transition, as servers before ferricstore2 0.2.11 cannot release.
+  # state that the Flow is in decides. Without a handler here it goes back there via
+  # transition to preserve the workflow state cleanly.
   defp handle(handlers, asked, job) do
     case own_state(Types.get(job, :run_state), asked) do
       nil -> {:release, []}

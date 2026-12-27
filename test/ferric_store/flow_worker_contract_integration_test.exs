@@ -71,8 +71,7 @@ defmodule FerricStore.FlowWorkerContractIntegrationTest do
              Flow.claim_due(client, scope,
                worker: "elixir-claim",
                partition_key: scope,
-               now_ms: now + 1,
-               lease_ms: 1_000,
+               lease_ms: 50,
                include_record: true,
                payload: true,
                values: ["checkpoint"],
@@ -88,13 +87,14 @@ defmodule FerricStore.FlowWorkerContractIntegrationTest do
     assert record["state_meta"] == %{"queued" => %{"phase" => "ready"}}
     assert record["attributes"] == %{"source" => "sdk"}
 
+    Process.sleep(100)
+
     assert {:ok, [reclaimed]} =
              NativeFlow.reclaim(client, %{
                type: scope,
                partition_key: scope,
                worker: "elixir-reclaim",
                limit: 1,
-               now_ms: now + 2_000,
                lease_ms: 1_000,
                return: "RECORDS",
                payload: true,
@@ -165,11 +165,6 @@ defmodule FerricStore.FlowWorkerContractIntegrationTest do
     assert next_job["fencing_token"] > job["fencing_token"]
   end
 
-  @tag :requires_ferricstore_0_11_19
-  @tag skip:
-         FerricStore.Test.IntegrationGate.rewind_reason_skip(
-           System.get_env("FERRICSTORE_TEST_SERVER_VERSION")
-         )
   test "native rewind persists binary reason", context do
     %{client: client, scope: scope, now: now} = context
 

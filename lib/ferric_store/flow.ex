@@ -27,8 +27,7 @@ defmodule FerricStore.Flow do
   approvals, budgets and other commands that have no function here, use
   `FerricStore.SDK.Flow`.
 
-  Both servers have these functions, FerricStore and ferricstore2. Where the text
-  says "needs ferricstore2 0.2.11 or newer", the FerricStore server does not have it.
+  Targets the Rust `ferricstore2` (`~> 0.2.15`) workflow server.
 
   ## What comes back
 
@@ -56,11 +55,10 @@ defmodule FerricStore.Flow do
 
   ## Finding what you just wrote
 
-  `get/3` and `history/3` see a write as soon as it returned, and so does a claim once the
-  Flow is due. The functions that find Flows (`list/2`, `search/2`, `terminals/3`,
-  `failures/3`, `by_parent/3`, `by_root/3`, `by_correlation/3`, `stuck/3` and `query/4`) do
-  so on ferricstore2. On FerricStore they read an index that is written a little later, so a
-  new Flow can be missing for a second or two. Do not use them there to check a write.
+  `get/3`, `history/3`, and the functions that find Flows (`list/2`, `search/2`,
+  `terminals/3`, `failures/3`, `by_parent/3`, `by_root/3`, `by_correlation/3`, `stuck/3`
+  and `query/4`) see a write as soon as it returns, and so does a claim once the Flow is
+  due.
 
   ## Options that every function takes
 
@@ -78,9 +76,8 @@ defmodule FerricStore.Flow do
       for writing and reading.
     * `:partition_key` - the partition that the Flow was made with. Leave it out for
       a Flow made without one. A Flow in a named partition is not found without it.
-    * `:now_ms` - for tests: the time that a write counts as, in milliseconds since
-      1970. The clock of the server unless given. FerricStore writes it into the Flow,
-      ferricstore2 takes its own clock.
+    * `:now_ms` - for tests with `--client-clock true`: the time that a write counts as,
+      in milliseconds since 1970. Otherwise `ferricstore2` uses its own clock.
 
   ## Whose clock
 
@@ -362,8 +359,7 @@ defmodule FerricStore.Flow do
   in `policy_set/3`) a further one counts as a retry, so that a Flow nobody can do
   does not go round for ever.
 
-  Needs ferricstore2 0.2.11 or newer. FerricStore answers `ERR native unsupported opcode`;
-  there, let the lease run out or use `retry/3`.
+  Requires `ferricstore2` (`0.2.11` or newer).
 
   ## Options
 
@@ -448,10 +444,8 @@ defmodule FerricStore.Flow do
       Flow stays where it is.
     * `:run_at_ms` - with a move: not to be claimed before this time.
     * `:idempotency_key` - the id of the event itself, for a webhook that comes
-      twice. On ferricstore2 a second signal with it changes nothing and returns
-      `"OK"`. The FerricStore server writes the second one too, so name the
-      `:if_state` there: once the Flow has moved, the second one is refused. Both
-      refuse the key with other content.
+      twice. A second signal with the same key and content changes nothing and returns
+      `"OK"`. A second signal with other content is refused.
     * `:values`, `:value_refs`, `:drop_values`, `:override_values` - see
       [Changes that a write can make](#module-changes-that-a-write-can-make).
     * `:partition_key`, `:codec`, `:now_ms`, `:timeout`, `:call_timeout`,
@@ -888,9 +882,8 @@ defmodule FerricStore.Flow do
     * `:values` - `true` sends the payload, result and error of each event too.
     * `:payload_max_bytes` - leave out larger ones, at most `65_536`, which is also
       the default.
-    * `:include_cold`, `:consistent_projection` - for FerricStore, to also read
-      events that it moved to disk, and to wait until all writes can be seen; leave
-      them out for ferricstore2.
+    * `:include_cold`, `:consistent_projection` - accepted for backwards compatibility;
+      ignored by `ferricstore2`.
     * `:codec`, `:timeout`, `:call_timeout`, `:lane_id` - see
       [Options that every function takes](#module-options-that-every-function-takes).
 
@@ -936,8 +929,7 @@ defmodule FerricStore.Flow do
     * `:reclaim_ratio` - how much of `:limit` goes to those first, in percent, `25`
       unless given.
     * `:prefer_partitions` - take from these first, best first, and from the others
-      after: up to 16 names. For a GPU worker that has a model loaded. Needs
-      ferricstore2 0.2.12 or newer.
+      after: up to 16 names. For a GPU worker that has a model loaded.
     * `:prefer_window_ms` - how long a Flow may be passed over for a preferred one,
       `60_000` unless given.
     * `:fork_group`, `:fork_arm` - only the copies of one arm of a fork; see
@@ -972,8 +964,7 @@ defmodule FerricStore.Flow do
       `:include_record` it changes nothing, and `true` brings no payload.
     * `:payload_max_bytes` - leave out payloads that are larger.
     * `:values` - names of named values to add, together with `include_record: true`.
-    * `:value_max_bytes` - leave out named values that are larger. Needs
-      ferricstore2 0.2.14 or newer, or FerricStore 0.12.27 or newer.
+    * `:value_max_bytes` - leave out named values that are larger.
     * `:codec`, `:now_ms`, `:timeout`, `:call_timeout`, `:lane_id` - see
       [Options that every function takes](#module-options-that-every-function-takes).
 
@@ -1340,8 +1331,7 @@ defmodule FerricStore.Flow do
       * `:mode` - `:parallel` (the default), or `:fifo`: one Flow at a time in each
         partition, oldest first. Such Flows need a partition and take no priority.
       * `:max_running` - no more than so many Flows of this state are claimed at the same
-        time, on all machines together. `nil` takes the limit away. Needs ferricstore2, or
-        FerricStore 0.12.27 or newer. The workers of the
+        time, on all machines together. `nil` takes the limit away. The workers of the
         SDK then wait; `claim_due/3` returns an error with the code
         `"GOVERNANCE_LIMIT_EXCEEDED"` when there is no room. See
         [Limits](governance.md#limit-how-many-flows-run).
@@ -1351,7 +1341,7 @@ defmodule FerricStore.Flow do
     * `:retention` - how long Flows are kept: `:ttl_ms` after a Flow ends, and
       `:history_max_events`. It cannot be in one call with `:max_running` or
       `:governance` of a state: set them in separate calls (this client refuses them
-      together so it stays compatible with ferricstore2 and older FerricStore servers).
+      together so it stays compatible with `ferricstore2`'s wire format).
     * `:replace` - `true` puts everything that you do not name back to its default.
     * `:expected_generation` - change the policy only if its `generation` is still
       this, so that two deploys cannot overwrite each other. `0` means only if there
@@ -1436,8 +1426,7 @@ defmodule FerricStore.Flow do
       256 bytes. Give both or none.
     * `:override` - `true` replaces a named value that is there. Otherwise storing
       other content under the name is refused.
-    * `:local_cache` - `true` lets a FerricStore node keep it in memory for faster
-      reads. ferricstore2 takes no notice of it.
+    * `:local_cache` - accepted for backwards compatibility; ignored by `ferricstore2`.
     * `:codec`, `:now_ms`, `:timeout`, `:call_timeout`, `:lane_id` - see
       [Options that every function takes](#module-options-that-every-function-takes).
 

@@ -1,6 +1,5 @@
 defmodule FerricStore.Flow.ClaimPreferenceIntegrationTest do
-  # Claims that prefer partitions, against a live server. Servers older than
-  # ferricstore2 0.2.12 must refuse the option; none may claim without it.
+  # Claims that prefer partitions against a live ferricstore2 server.
   use ExUnit.Case, async: false
 
   alias FerricStore.{Error, Flow, Queue}
@@ -15,15 +14,8 @@ defmodule FerricStore.Flow.ClaimPreferenceIntegrationTest do
     on_exit(fn -> FerricStore.close(client) end)
 
     probe = [worker: "w", partition_key: "ANY", prefer_partitions: ["p"]]
-
-    case Flow.claim_due(client, unique("none"), probe) do
-      jobs when is_list(jobs) ->
-        {:ok, client: client, prefers?: true}
-
-      {:error, %Error{} = error} ->
-        assert Exception.message(error) =~ "prefer_partitions"
-        {:ok, client: client, prefers?: false}
-    end
+    assert [] == Flow.claim_due(client, unique("none"), probe)
+    {:ok, client: client, prefers?: true}
   end
 
   test "claims what it prefers first, and the rest oldest first", context do

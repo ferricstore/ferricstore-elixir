@@ -294,8 +294,8 @@ defmodule FerricStore.Protocol do
 
   `flags` and `opcode` are those of its header. Returns `{:ok, value}`, or an error with
   the status of the reply and its details. Normal (`status_ok/0`) maps reject duplicate
-  keys; error frames keep the first value of a duplicate key so governance refusals from
-  FerricStore 0.12.26 and older decode cleanly.
+  keys; error frames keep the first value of a duplicate key so governance refusals
+  decode cleanly.
 
   ## Examples
 

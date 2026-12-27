@@ -20,13 +20,12 @@ defmodule FerricStore.SDK do
 
   ## What is where
 
-    * Keys and values - the functions here, described in full in
-      `FerricStore.SDK.KV`. They need the FerricStore (Elixir) server; ferricstore2
-      has only Flows.
     * Flows - `FerricStore.Flow`, and `FerricStore.SDK.Flow` for schedules,
       budgets, limits, approvals and other commands without a helper of their own.
-    * Users, namespaces, quotas - `FerricStore.SDK.Management`.
-    * Cluster and server state - `FerricStore.SDK.Admin`.
+    * Users and capabilities - `FerricStore.SDK.Management`.
+    * Cluster role and administration - `FerricStore.SDK.Admin`.
+    * Legacy keys and values - `FerricStore.SDK.KV` (retained for semver compatibility;
+      unsupported on the workflow-only `ferricstore2` server).
     * Calls of an Enterprise server - `FerricStore.SDK.Invocation`.
 
   The options of the connection are on the page of `FerricStore`.
@@ -36,24 +35,24 @@ defmodule FerricStore.SDK do
   alias FerricStore.SDK.Native.{Client, ClientOptions, Topology}
 
   @doc """
-  The oldest FerricStore server this version of the SDK works with.
+  The oldest `ferricstore2` server this version of the SDK works with.
 
   ## Examples
 
       iex> FerricStore.SDK.minimum_server_version()
-      "0.11.4"
+      "0.2.15"
   """
   defdelegate minimum_server_version(), to: FerricStore.Compatibility
 
   @doc """
-  The FerricStore server versions this SDK is made for, as a `Version` requirement.
+  The `ferricstore2` server versions this SDK is made for, as a `Version` requirement.
 
   Use it in a start-up check, to stop early with a clear message.
 
   ## Examples
 
       iex> requirement = FerricStore.SDK.server_version_requirement()
-      iex> Version.match?("0.12.19", requirement)
+      iex> Version.match?("0.2.15", requirement)
       true
   """
   defdelegate server_version_requirement(), to: FerricStore.Compatibility
@@ -299,8 +298,9 @@ defmodule FerricStore.SDK do
   Options: `:timeout`, `:call_timeout`, `:endpoint`, and `:subscriber`, the process
   that gets the events, the caller unless given.
 
-  Needs the FerricStore (Elixir) server and the native transport; ferricstore2 answers
-  with an error.
+  Retained for semver compatibility; `ferricstore2` does not emit server events and
+  answers with an error. Use `FerricStore.Flow.open_push_subscription/3` or `:block_ms`
+  instead.
 
   ## Examples
 
@@ -904,9 +904,8 @@ defmodule FerricStore.SDK do
   @doc """
   Searches Flows with the old command `FERRICSTORE.TELEMETRY FLOW_QUERY`.
 
-  Deprecated: use `FerricStore.Flow.query/3`, which both servers answer. An open-source
-  FerricStore answers this one with `{:ok, []}`, whatever Flows it has, and ferricstore2
-  does not have it.
+  Deprecated: use `FerricStore.Flow.query/3` (`FLOW.QUERY`) instead. `ferricstore2` does
+  not support `FERRICSTORE.TELEMETRY`.
 
   ## Examples
 
@@ -928,9 +927,8 @@ defmodule FerricStore.SDK do
   @doc """
   Reads the history of a Flow with the old command `FERRICSTORE.TELEMETRY FLOW_HISTORY`.
 
-  Deprecated: use `FerricStore.Flow.history/3`, which both servers answer. An open-source
-  FerricStore answers this one with `{:ok, []}`, whatever the Flow went through, and
-  ferricstore2 does not have it.
+  Deprecated: use `FerricStore.Flow.history/3` (`FLOW.HISTORY`) instead. `ferricstore2`
+  does not support `FERRICSTORE.TELEMETRY`.
 
   ## Examples
 

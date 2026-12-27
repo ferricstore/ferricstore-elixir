@@ -45,14 +45,9 @@ a Flow that a worker holds, too.
 ## A webhook comes twice, or late
 
 Providers send an event again when they get no answer. Give the id of the event as the
-`:idempotency_key`, and always name the `:if_state`. What the second one does depends on the server:
-
-  * ferricstore2 returns `"OK"` and changes nothing, also when the Flow has moved on meanwhile.
-  * The FerricStore server does not know the second one from a new signal. When the first one moved the
-    Flow, the second one is refused with `ERR flow state mismatch`. Without a move it is written once
-    more.
-
-Both refuse a key that came with other content before: `ERR flow signal idempotency conflict`.
+`:idempotency_key`, and always name the `:if_state`. On `ferricstore2`, a repeated signal with
+the same key and content returns `"OK"` and changes nothing (even after the Flow has moved on).
+A key that came with other content before is refused with `ERR flow signal idempotency conflict`.
 
 If the Flow is not in the state that you named, for example because somebody cancelled it, the answer
 is an error:

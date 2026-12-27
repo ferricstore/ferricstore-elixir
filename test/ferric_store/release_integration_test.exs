@@ -1,6 +1,5 @@
 defmodule FerricStore.ReleaseIntegrationTest do
-  # FLOW.RELEASE and `drain/2` against a live server. Servers without the
-  # command (before ferricstore2 0.2.11) must refuse it and change nothing.
+  # FLOW.RELEASE and `drain/2` against a live ferricstore2 server.
   use ExUnit.Case, async: false
 
   alias FerricStore.{Flow, Queue, Workflow}
@@ -19,18 +18,11 @@ defmodule FerricStore.ReleaseIntegrationTest do
     assert "OK" == Queue.enqueue(queue, type <> "-probe")
     assert [job] = Queue.claim(queue)
 
-    case Queue.release(queue, job, reason: "probe") do
-      "OK" ->
-        assert [again] = Queue.claim(queue)
-        assert again["attempts"] == 0
-        assert Queue.complete(queue, again) == "OK"
-        {:ok, released?: true, client: client, queue: queue, type: type}
-
-      # The lease is untouched: the job can still be completed.
-      {:error, %FerricStore.Error{}} ->
-        assert Queue.complete(queue, job) == "OK"
-        {:ok, released?: false, client: client, queue: queue, type: type}
-    end
+    assert "OK" == Queue.release(queue, job, reason: "probe")
+    assert [again] = Queue.claim(queue)
+    assert again["attempts"] == 0
+    assert Queue.complete(queue, again) == "OK"
+    {:ok, released?: true, client: client, queue: queue, type: type}
   end
 
   test "a released Flow is due again with its attempts kept, and shows why", context do
@@ -185,7 +177,8 @@ defmodule FerricStore.ReleaseIntegrationTest do
     if String.starts_with?(@url, ["http://", "https://"]),
       do: [
         username: System.fetch_env!("FERRICSTORE_USERNAME"),
-        password: System.fetch_env!("FERRICSTORE_PASSWORD")
+        password: System.fetch_env!("FERRICSTORE_PASSWORD"),
+        http2: System.get_env("FERRICSTORE_HTTP2", "false") == "true"
       ],
       else: []
   end

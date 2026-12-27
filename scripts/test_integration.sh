@@ -1,44 +1,80 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-IMAGE="${FERRICSTORE_TEST_IMAGE:-quay.io/ferricstore/ferricstore:0.12.19@sha256:91364b8a9f1e20fc530154068c9a0dedbf11b2d134b92692b258feeb784eff7d}"
-CONTAINER="${FERRICSTORE_TEST_CONTAINER:-ferricstore-elixir-integration-$$}"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+bin="$("$script_dir/ensure_ferricstore2.sh")"
+
 HOST="${FERRICSTORE_TEST_HOST:-127.0.0.1}"
 PORT="${FERRICSTORE_TEST_PORT:-6388}"
-URL="${FERRICSTORE_TEST_URL:-ferric://${HOST}:${PORT}}"
+
+if command -v mix >/dev/null 2>&1; then
+  MIX=(mix)
+elif command -v mise >/dev/null 2>&1; then
+  MIX=(mise exec -- mix)
+else
+  echo "mix is required" >&2
+  exit 1
+fi
+
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/ferricstore-elixir-integration.XXXXXX")"
+data_dir="${work_dir}/data"
+stdout_log="${work_dir}/server.out"
+stderr_log="${work_dir}/server.err"
+mkdir -p "$data_dir"
+server_pid=""
 
 cleanup() {
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  status=$?
+  if [[ "$status" -ne 0 ]]; then
+    [[ -f "$stdout_log" ]] && cat "$stdout_log" >&2 || true
+    [[ -f "$stderr_log" ]] && cat "$stderr_log" >&2 || true
+  fi
+  if [[ -n "$server_pid" ]] && kill -0 "$server_pid" 2>/dev/null; then
+    kill "$server_pid" 2>/dev/null || true
+    for _ in $(seq 1 30); do
+      kill -0 "$server_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -9 "$server_pid" 2>/dev/null || true
+    wait "$server_pid" 2>/dev/null || true
+  fi
+  rm -rf "$work_dir"
 }
 
 trap cleanup EXIT
 
-cleanup
+env -u FERRICSTORE_BINARY "$bin" \
+  --data-dir "$data_dir" \
+  --host "$HOST" \
+  --port "$PORT" \
+  >"$stdout_log" 2>"$stderr_log" &
+server_pid=$!
 
-docker run -d --name "$CONTAINER" \
-  -e FERRICSTORE_PROTECTED_MODE=false \
-  -e FERRICSTORE_FLOW_SCHEDULER_ENABLED=false \
-  -e FERRICSTORE_NATIVE_ENABLED=true \
-  -e FERRICSTORE_NATIVE_BIND=0.0.0.0 \
-  -e FERRICSTORE_NATIVE_PORT=6388 \
-  -e FERRICSTORE_NATIVE_ADVERTISE_HOST="$HOST" \
-  -e FERRICSTORE_NATIVE_ADVERTISE_PORT="$PORT" \
-  -p "${PORT}:6388" \
-  "$IMAGE" >/dev/null
-
-for _ in $(seq 1 60); do
-  if FERRICSTORE_TEST_URL="$URL" mise exec -- mix run -e '
-    {:ok, client} = FerricStore.SDK.start_link(url: System.fetch_env!("FERRICSTORE_TEST_URL"), endpoint_policy: :any)
-    {:ok, "PONG"} = FerricStore.SDK.ping(client)
-    FerricStore.SDK.close(client)
-  ' >/dev/null 2>&1; then
-    FERRICSTORE_TEST_URL="$URL" mise exec -- mix test --only integration "$@"
-    exit 0
+ready=false
+for _ in $(seq 1 150); do
+  if grep -q '^READY ' "$stdout_log" 2>/dev/null; then
+    ready=true
+    break
   fi
-
-  sleep 1
+  if ! kill -0 "$server_pid" 2>/dev/null; then
+    echo "ferricstore2 exited before becoming ready" >&2
+    exit 1
+  fi
+  sleep 0.1
 done
 
-docker logs "$CONTAINER" >&2 || true
-echo "FerricStore Docker container did not become ready at $URL" >&2
-exit 1
+if [[ "$ready" != true ]]; then
+  echo "ferricstore2 did not become ready on ${HOST}:${PORT}" >&2
+  exit 1
+fi
+
+bound_port="$(grep '^READY ' "$stdout_log" | head -n 1 | sed -E 's/.*port=([0-9]+).*/\1/')"
+URL="${FERRICSTORE_TEST_URL:-ferric://${HOST}:${bound_port}}"
+
+FERRICSTORE_TEST_URL="$URL" "${MIX[@]}" run -e '
+  {:ok, client} = FerricStore.SDK.start_link(url: System.fetch_env!("FERRICSTORE_TEST_URL"), endpoint_policy: :any)
+  {:ok, "PONG"} = FerricStore.SDK.ping(client)
+  FerricStore.SDK.close(client)
+' >/dev/null
+
+FERRICSTORE_TEST_URL="$URL" "${MIX[@]}" test --only integration "$@"
