@@ -6,7 +6,7 @@ defmodule FerricStore.Queue.WorkerJobs do
   # the worker to complete together.
 
   alias FerricStore.{FailureFormatter, Queue, Types}
-  alias FerricStore.Flow.WorkerLog
+  alias FerricStore.Flow.{WorkerLog, WorkerSend}
   alias FerricStore.Queue.{WorkerBatch, WorkerDrain, WorkerPush}
 
   @spec run(map(), [map()]) :: {[tuple()], WorkerDrain.t() | nil}
@@ -78,12 +78,18 @@ defmodule FerricStore.Queue.WorkerJobs do
   defp settle(_queue, {:ok, job}), do: [WorkerDrain.lease(job)]
 
   defp settle(queue, {:fail, job, reason}) do
-    queue |> Queue.fail(job, error: reason) |> WorkerLog.settled(Types.get(job, :id))
+    fn -> Queue.fail(queue, job, error: reason) end
+    |> WorkerSend.until_sent()
+    |> WorkerLog.settled(Types.get(job, :id))
+
     []
   end
 
   defp settle(queue, {:release, job, opts}) do
-    queue |> Queue.release(job, opts) |> WorkerLog.settled(Types.get(job, :id))
+    fn -> Queue.release(queue, job, opts) end
+    |> WorkerSend.until_sent()
+    |> WorkerLog.settled(Types.get(job, :id))
+
     []
   end
 end

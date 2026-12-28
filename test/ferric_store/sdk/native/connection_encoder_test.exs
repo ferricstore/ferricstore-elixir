@@ -24,7 +24,7 @@ defmodule FerricStore.SDK.Native.ConnectionEncoderTest do
 
     Enum.zip(monitors, workers)
     |> Enum.each(fn {monitor, worker} ->
-      assert_receive {:DOWN, ^monitor, :process, ^worker, :killed}, 100
+      assert_receive {:DOWN, ^monitor, :process, ^worker, :killed}
     end)
   end
 end

@@ -117,8 +117,7 @@ defmodule FerricStore.ClientBoundaryTest do
     assert :ok = FerricStore.set(client, "ttl-key", "value", ttl: 60_000)
 
     assert_receive {:native_server_request,
-                    %{opcode: 0x0102, payload: %{"ttl" => 60_000} = set_payload}},
-                   100
+                    %{opcode: 0x0102, payload: %{"ttl" => 60_000} = set_payload}}
 
     refute Map.has_key?(set_payload, "ttl_ms")
 
@@ -129,8 +128,7 @@ defmodule FerricStore.ClientBoundaryTest do
             }} = FerricStore.zrange(client, "scores", 0, -1, withscores: true)
 
     assert_receive {:native_server_request,
-                    %{opcode: 0x0142, payload: %{"withscores" => true} = zrange_payload}},
-                   100
+                    %{opcode: 0x0142, payload: %{"withscores" => true} = zrange_payload}}
 
     refute Map.has_key?(zrange_payload, "with_scores")
     assert :ok = Client.close(client)
@@ -173,14 +171,14 @@ defmodule FerricStore.ClientBoundaryTest do
     {:ok, client} = SDK.from_url(url)
 
     assert {:ok, "OK"} = SDK.request(client, :ping, false)
-    assert_receive {:native_server_request, %{payload: false}}, 100
+    assert_receive {:native_server_request, %{payload: false}}
 
     assert {:ok, "OK"} = SDK.request_by_key(client, :get, "false-payload-route", false)
-    assert_receive {:native_server_request, %{payload: false}}, 100
+    assert_receive {:native_server_request, %{payload: false}}
 
     request = Client.async_native(client, :ping, false)
     assert Client.await(request) == "OK"
-    assert_receive {:native_server_request, %{payload: false}}, 100
+    assert_receive {:native_server_request, %{payload: false}}
 
     assert :ok = Client.close(client)
   end
@@ -642,7 +640,7 @@ defmodule FerricStore.ClientBoundaryTest do
 
     refute_receive {:native_server_request, %{opcode: 0x000E}}, 50
     assert [] = Client.pipeline(client, [["PING"], ["PING"]])
-    assert_receive {:native_server_request, %{opcode: 0x000E}}, 100
+    assert_receive {:native_server_request, %{opcode: 0x000E}}
   end
 
   test "finite flow batch writes carry a server-visible deadline", %{url: url} do

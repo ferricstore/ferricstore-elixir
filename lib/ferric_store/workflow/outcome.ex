@@ -7,15 +7,14 @@ defmodule FerricStore.Workflow.Outcome do
   import Kernel, except: [apply: 3]
 
   alias FerricStore.{FailureFormatter, Types, Workflow}
-  alias FerricStore.Flow.{CodecError, WorkerLog}
+  alias FerricStore.Flow.{CodecError, WorkerLog, WorkerSend}
 
   @tokens [:lease_token, :fencing_token, :partition_key]
 
   @spec apply(Workflow.t(), map(), term()) :: term()
   def apply(workflow, job, outcome) do
-    workflow
-    |> settle(job, outcome)
-    |> recover_unstorable(workflow, job, outcome)
+    fn -> workflow |> settle(job, outcome) |> recover_unstorable(workflow, job, outcome) end
+    |> WorkerSend.until_sent()
     |> WorkerLog.settled(Types.get(job, :id))
   end
 

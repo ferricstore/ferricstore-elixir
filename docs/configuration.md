@@ -180,14 +180,14 @@ A server in a container or behind a NAT must tell clients an address that they c
 
 ## HTTP
 
-`ferricstore2` serves HTTP/1.1 (`http2: false`, the default) and requires authentication on every HTTP request once ACL users are configured:
+**HTTP always needs a user.** Without one the server answers `unauthenticated`, with the status 401. A new `ferricstore2` node takes the user `default` with
+any password, until you [make users of your own](#sign-in):
 
 ```elixir
 FerricStore.start_link(
   url: "https://store.example.com",
   username: "mailer",
-  password: System.fetch_env!("STORE_PASSWORD"),
-  http2: false
+  password: System.fetch_env!("STORE_PASSWORD")
 )
 ```
 
@@ -198,7 +198,7 @@ FerricStore.start_link(
 | `:headers` | none | more headers for each request |
 | `:timeout` | `30_000` | for the whole request, or `:infinity`. Each function's own `:timeout` comes first, and that is 5,000. |
 | `:http2` | `false` | leave `false` for `ferricstore2` (HTTP/1.1); set `true` only behind an HTTP/2-capable proxy |
-| `:max_connections` | `1` | connections with HTTP/1.1. Raise it to the number of calls that you make at the same time. |
+| `:max_connections` | `1` | connections with HTTP/1.1, and so the calls that can run at the same time; above that a call returns the error `:client_backpressure`. For a worker, set it to its `:concurrency` and one more, for the leases. |
 | `:max_concurrent_requests` | as `:max_connections`, or 100 with HTTP/2 | |
 | `:max_batch_items` | `1_000` | commands in one request |
 | `:max_request_bytes` | 1 MiB | less than the native 16 MiB. For large payloads raise it, and `FERRICSTORE_HTTP_MAX_BODY_BYTES` of the server too. |

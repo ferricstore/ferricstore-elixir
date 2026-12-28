@@ -56,8 +56,6 @@ defmodule FerricStore.PubSub do
   Listeners use `FerricStore.PubSub.Session.ssubscribe/3`. The options are those of
   `publish/4`.
 
-  Needs FerricStore 0.12 or newer.
-
   ## Examples
 
       _listeners = FerricStore.PubSub.spublish(client, "room:7", "Ada joined")
@@ -106,7 +104,7 @@ defmodule FerricStore.PubSub do
   def numpat(client, opts \\ []), do: Client.command(client, "PUBSUB", ["NUMPAT"], opts)
 
   @doc """
-  Lists the shard channels that somebody listens to. Needs FerricStore 0.12 or newer.
+  Lists the shard channels that somebody listens to.
 
   ## Examples
 
@@ -120,8 +118,6 @@ defmodule FerricStore.PubSub do
 
   @doc """
   Counts the listeners of shard channels, as `[channel, count, channel, count, ...]`.
-
-  Needs FerricStore 0.12 or newer.
 
   ## Examples
 

@@ -45,7 +45,8 @@ defmodule FerricStore.Flow.LeaseKeeper do
   @spec hold([map()], pid(), pos_integer() | nil) :: t()
   def hold(jobs, client, lease_ms) when jobs != [] and is_integer(lease_ms) do
     owner = self()
-    flags = :atomics.new(length(jobs) + 1, signed: false)
+    # One for each job, then `waiting` and `released`.
+    flags = :atomics.new(length(jobs) + 2, signed: false)
 
     held =
       jobs |> Enum.map(&DurableStepClaim.credentials/1) |> Enum.with_index() |> Map.new(&flip/1)
@@ -88,6 +89,24 @@ defmodule FerricStore.Flow.LeaseKeeper do
     end
   end
 
+  @doc """
+  Runs `call`, which the client had no room for, and holds extensions back meanwhile: on a
+  client that sends one request at a time they would leave no gap for it.
+  """
+  @spec ahead(t(), (-> answer)) :: answer when answer: term()
+  def ahead(%__MODULE__{flags: nil}, call), do: call.()
+
+  def ahead(%__MODULE__{flags: flags}, call) do
+    waiting = LeaseExtender.waiting_index(flags)
+    :atomics.add(flags, waiting, 1)
+
+    try do
+      call.()
+    after
+      :atomics.sub(flags, waiting, 1)
+    end
+  end
+
   @spec lost?(t(), non_neg_integer()) :: boolean()
   def lost?(%__MODULE__{flags: nil}, _index), do: false
   def lost?(%__MODULE__{flags: flags}, index), do: :atomics.get(flags, index + 1) == @lost
@@ -102,6 +121,15 @@ defmodule FerricStore.Flow.LeaseKeeper do
   def carry(leases, index, job) do
     Process.put(@carried, %{leases: leases, index: index, id: Types.get(job, :id), moved?: false})
     :ok
+  end
+
+  @doc "The leases that the job of the calling process is held with."
+  @spec carried() :: t()
+  def carried do
+    case Process.get(@carried) do
+      %{leases: leases} -> leases
+      nil -> %__MODULE__{}
+    end
   end
 
   @doc "A step leases the calling process's job for `lease_ms` from now, `nil` for the default."

@@ -218,7 +218,8 @@ handlers = %{
 The comment names the rules, and counts for the line below it, or for its own line when code is
 there. `# flow: ignore FLOW103 the id is unique` says that a table protects itself. The last line
 of the output says how many messages were kept quiet. For FLOW002, FLOW003 and FLOW004 it belongs
-to the line of the workflow or of the handler, where the message points to.
+to the line that the message points to: the one of the workflow, of the handler, or of the call that
+starts the Flow.
 
 ## Which files it reads
 

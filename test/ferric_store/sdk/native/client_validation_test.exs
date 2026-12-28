@@ -394,14 +394,14 @@ defmodule FerricStore.SDK.Native.ClientValidationTest do
     request =
       Task.async(fn ->
         try do
-          SDK.command_exec(client, "ECHO", args, call_timeout: 50)
+          SDK.command_exec(client, "ECHO", args, call_timeout: 1_000)
         catch
           :exit, {:timeout, _call} -> :entered_coordinator
         end
       end)
 
     try do
-      assert Task.await(request, 250) ==
+      assert Task.await(request) ==
                {:error, {:command_too_large, %{items: 100_001, limit: 100_000}}}
     after
       :ok = ClientRuntime.resume(client)

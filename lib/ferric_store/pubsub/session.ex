@@ -2,6 +2,9 @@ defmodule FerricStore.PubSub.Session do
   @moduledoc """
   A connection that listens on channels.
 
+  Retained for semver compatibility only: `ferricstore2` is a workflow-only server and
+  does not support Pub/Sub commands.
+
   `FerricStore.PubSub.open_session/2` opens one. A process subscribes to channels and
   then takes the messages one by one with `recv/2`, or as a stream with `stream/2`.
 
@@ -127,8 +130,6 @@ defmodule FerricStore.PubSub.Session do
   Gets what `FerricStore.PubSub.spublish/4` sends, and nothing of `publish/4`. In a
   cluster, open the session to the node that holds the channel. The option is `:timeout`.
 
-  Needs FerricStore 0.12 or newer.
-
   ## Examples
 
       {:ok, _} = FerricStore.PubSub.Session.ssubscribe(session, "room:7")
@@ -138,8 +139,6 @@ defmodule FerricStore.PubSub.Session do
 
   @doc """
   Stops listening to a shard channel, to a list of them, or to all when none is given.
-
-  Needs FerricStore 0.12 or newer.
 
   ## Examples
 
