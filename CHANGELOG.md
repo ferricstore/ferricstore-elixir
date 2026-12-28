@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fixed workers over HTTP/1.1 losing what a handler returned. Such a client runs one request at a time
+  unless `:max_connections` says otherwise, and refuses the others. When a handler ended while a lease was
+  renewed, or two handlers ended together, the Flow was not completed, and ran again after its lease.
+  Workers now send it again until the client has room, also when they drain, and renewals wait for it.
+- Corrected the guides: HTTP always needs a user, also on a new node. Troubleshooting shows the message
+  of a key-value command that `ferricstore2` does not have.
+
 ## 0.23.0 - 2026-12-27
 
 - Added `mix ferricstore.check`, which finds mistakes in workflow code before it runs: a state

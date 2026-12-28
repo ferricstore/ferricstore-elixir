@@ -1346,17 +1346,18 @@ defmodule FerricStore.SDK.Native.ConnectionTest do
   end
 
   test "inbound request activity postpones the idle heartbeat" do
-    {_server, connection} = start_connection(heartbeat_interval: 100, heartbeat_timeout: 100)
+    # Without the request in between, the heartbeat would come 250 ms after it.
+    {_server, connection} = start_connection(heartbeat_interval: 500, heartbeat_timeout: 500)
 
     assert :ok = Connection.complete_bootstrap(connection, %{})
-    Process.sleep(60)
+    Process.sleep(250)
 
     assert {:ok, "OK"} =
-             Connection.request(connection, 0x0101, %{"key" => "active"}, 1, 200)
+             Connection.request(connection, 0x0101, %{"key" => "active"}, 1, 1_000)
 
-    assert_receive {:native_server_request, %{opcode: 0x0101}}, 100
-    refute_receive {:native_server_request, %{opcode: 0x0003}}, 60
-    assert_receive {:native_server_request, %{opcode: 0x0003}}, 80
+    assert_receive {:native_server_request, %{opcode: 0x0101}}
+    refute_receive {:native_server_request, %{opcode: 0x0003}}, 300
+    assert_receive {:native_server_request, %{opcode: 0x0003}}, 1_000
   end
 
   @tag capture_log: true

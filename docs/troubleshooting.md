@@ -72,9 +72,15 @@ check off.
 401: no user, or a wrong password. The HTTP port wants a user with each request. 413: the request is larger than the server takes, 1 MiB
 unless its `FERRICSTORE_HTTP_MAX_BODY_BYTES` says otherwise.
 
-### `not supported by this server` / `unknown command` for `get`, `set` or `publish`
+### `is not supported by this server` for `get`, `set` or `publish`
 
-`ferricstore2` is a workflow-only server (Flows only) and does not support legacy key-value or Pub/Sub commands; see [Key-value stores](key-value.md).
+The message is `ERR FSNP opcode 0x0102 is not supported by this server`, or `ERR command INCR is not supported by this server`. `ferricstore2` has Flows only,
+and no key-value or Pub/Sub commands; see [Key-value stores](key-value.md) for what to use in their place.
+
+### `:client_backpressure`
+
+Over HTTP/1.1 a client runs as many calls at the same time as it has connections, and that is one unless you say otherwise. Raise
+[`:max_connections`](configuration.md#http), or use native TCP. A worker asks again by itself when it has a job to complete.
 
 ## Work does not start
 

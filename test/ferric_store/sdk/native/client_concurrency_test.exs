@@ -844,18 +844,18 @@ defmodule FerricStore.SDK.Native.ClientConcurrencyTest do
     assert_eventually(fn -> not Process.alive?(first_connection) end)
     assert {:ok, "OK"} = SDK.get(client, "after-goaway")
 
-    assert_eventually(fn ->
-      case only_live_connection(client) do
-        connection when is_pid(connection) -> connection != first_connection
-        nil -> false
-      end
-    end)
+    # The new connection is busy while it subscribes again, so a call in that
+    # moment may open the second one that an endpoint can have.
+    live = live_connections(client)
+    assert length(live) in 1..2
+    refute first_connection in live
 
     assert_receive {:native_server_request,
                     %{
                       opcode: 0x0011,
                       payload: %{"events" => ["FLOW_WAKE", "TOPOLOGY_CHANGED"]}
-                    }}
+                    }},
+                   2_000
 
     assert {:ok, "OK"} = SDK.unsubscribe_events(client, ["flow_wake"])
   end
@@ -1287,7 +1287,7 @@ defmodule FerricStore.SDK.Native.ClientConcurrencyTest do
     assert {:ok, "OK"} = SDK.subscribe_events(client, ["flow_wake"])
     flush_native_server_messages()
 
-    assert_receive {:native_server_request, %{opcode: 0x0003}}, 150
+    assert_receive {:native_server_request, %{opcode: 0x0003}}
     assert Process.alive?(ClientRuntime.state(client).event_coordinator.subscriptions.connection)
   end
 
@@ -1321,7 +1321,7 @@ defmodule FerricStore.SDK.Native.ClientConcurrencyTest do
         end
       end)
 
-    assert_receive {:native_server_request, %{opcode: 0x0001}}, 100
+    assert_receive {:native_server_request, %{opcode: 0x0001}}
     refute_receive {:native_server_request, %{opcode: 0x0003}}, 50
 
     assert_receive {:sdk_started, {:ok, client}}, 1_000
@@ -1331,9 +1331,9 @@ defmodule FerricStore.SDK.Native.ClientConcurrencyTest do
       stop_server(server)
     end)
 
-    assert_receive {:native_server_request, %{opcode: 0x0007}}, 100
+    assert_receive {:native_server_request, %{opcode: 0x0007}}
     assert {:ok, "OK"} = SDK.subscribe_events(client, ["flow_wake"])
-    assert_receive {:native_server_request, %{opcode: 0x0003}}, 150
+    assert_receive {:native_server_request, %{opcode: 0x0003}}
   end
 
   test "an uncertain unsubscribe timeout resets the session and replays desired interests" do
@@ -1466,10 +1466,10 @@ defmodule FerricStore.SDK.Native.ClientConcurrencyTest do
       end)
 
     assert_eventually(fn -> event_queue_size(client) == count end)
-    {:reductions, before_reductions} = Process.info(client, :reductions)
+    before_reductions = coordinator_reductions(client)
     Enum.each(queued, &Process.exit(&1, :kill))
     assert_eventually(fn -> event_queue_size(client) == 0 end)
-    {:reductions, after_reductions} = Process.info(client, :reductions)
+    after_reductions = coordinator_reductions(client)
 
     Process.exit(active, :kill)
     assert_eventually(fn -> is_nil(ClientRuntime.state(client).event_coordinator.operation) end)
@@ -1499,16 +1499,22 @@ defmodule FerricStore.SDK.Native.ClientConcurrencyTest do
       end)
 
     assert_eventually(fn -> refresh_waiter_count(client) == count end)
-    {:reductions, before_reductions} = Process.info(client, :reductions)
+    before_reductions = coordinator_reductions(client)
     Enum.each(callers, &Process.exit(&1, :kill))
 
     assert_eventually(fn ->
       is_nil(ClientRuntime.state(client).topology_manager.refresh_operation)
     end)
 
-    {:reductions, after_reductions} = Process.info(client, :reductions)
+    after_reductions = coordinator_reductions(client)
     SDK.close(client)
     after_reductions - before_reductions
+  end
+
+  # The client's own process only passes calls on.
+  defp coordinator_reductions(client) do
+    {:reductions, reductions} = client |> ClientRuntime.coordinator() |> Process.info(:reductions)
+    reductions
   end
 
   defp event_queue_size(client) do
@@ -1601,17 +1607,13 @@ defmodule FerricStore.SDK.Native.ClientConcurrencyTest do
     |> then(fn [connection] -> connection end)
   end
 
-  defp only_live_connection(client) do
+  defp live_connections(client) do
     client
     |> ClientRuntime.state()
     |> Map.fetch!(:connection_pool)
     |> Map.fetch!(:connections)
     |> Map.values()
     |> Enum.filter(&Process.alive?/1)
-    |> case do
-      [connection] -> connection
-      _connections -> nil
-    end
   end
 
   defp pending_request_monitor_index_empty?(state) do

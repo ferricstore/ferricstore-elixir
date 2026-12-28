@@ -113,7 +113,8 @@ defmodule FerricStore.Queue.WorkerBatch do
         job
       end
 
-    %{state | waiting: [], drain: WorkerDrain.hand_back(drain, plan.client, waiting ++ taken)}
+    drain = WorkerDrain.hand_back(drain, plan.client, waiting ++ taken, state.leases)
+    %{state | waiting: [], drain: drain}
   end
 
   defp start_waiting(%{waiting: [{job, index} | waiting], running: running, plan: plan} = state)
@@ -207,7 +208,8 @@ defmodule FerricStore.Queue.WorkerBatch do
     Enum.each(stuck, fn {_ref, job} -> LeaseKeeper.settled(state.leases, job.index) end)
     jobs = stuck |> Map.values() |> Enum.sort_by(& &1.index) |> Enum.map(& &1.job)
     pids = Map.drop(state.pids, Enum.map(stuck, &elem(&1, 1).pid))
-    drain = %{WorkerDrain.hand_back(state.drain, state.plan.client, jobs) | timed_out: jobs != []}
+    drain = WorkerDrain.hand_back(state.drain, state.plan.client, jobs, state.leases)
+    drain = %{drain | timed_out: jobs != []}
     %{state | running: settling, pids: pids, drain: drain, expired: true}
   end
 

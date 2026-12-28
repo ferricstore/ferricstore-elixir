@@ -13,12 +13,14 @@ defmodule FerricStore.Queue.WorkerDrain do
   # sends it to itself again when all is handed back, and ends with it.
 
   alias FerricStore.{Flow, RequestLimits}
-  alias FerricStore.Flow.LeaseKeeper
+  alias FerricStore.Flow.{LeaseKeeper, WorkerSend}
 
   @default_timeout 25_000
   @max_timeout 4_294_967_295
   @max_reason_bytes 64
   @max_items RequestLimits.max_batch_items()
+  # A worker that stops has little time, and the leases end without it too.
+  @patience_ms 1_000
   # For what a stopping worker does besides waiting for its handlers.
   @shutdown_margin 10_000
 
@@ -131,13 +133,17 @@ defmodule FerricStore.Queue.WorkerDrain do
   Releases `jobs`. A Flow whose lease is gone belongs to someone else and is
   not counted; any other refusal is kept for the reply, and stops nothing.
   """
-  @spec hand_back(t(), pid(), [map()]) :: t()
-  def hand_back(%__MODULE__{} = drain, client, jobs) do
+  @spec hand_back(t(), pid(), [map()], LeaseKeeper.t()) :: t()
+  def hand_back(%__MODULE__{} = drain, client, jobs, leases \\ %LeaseKeeper{}) do
     jobs
     |> Enum.map(&lease/1)
     |> Enum.chunk_every(@max_items)
     |> Enum.reduce(drain, fn items, drain ->
-      case Flow.release_many(client, items, independent: true, reason: drain.reason) do
+      release = fn ->
+        Flow.release_many(client, items, independent: true, reason: drain.reason)
+      end
+
+      case WorkerSend.until_sent(release, patience_ms: @patience_ms, leases: leases) do
         answers when is_list(answers) -> Enum.reduce(answers, drain, &count/2)
         {:error, error} -> keep_error(drain, error)
       end

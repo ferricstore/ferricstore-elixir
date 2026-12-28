@@ -1327,30 +1327,15 @@ defmodule FerricStore.ClientIntegrationTest do
     client: old_client
   } do
     client = start_sdk_client("schedule-catchup")
-    suffix = unique("schedule-catchup")
-    schedule_id = "#{suffix}-schedule"
-    target_prefix = "#{suffix}-target"
-    now_ms = System.system_time(:millisecond)
-    every_ms = 500
-    due_at_ms = now_ms - 5_000
+    every_ms = 60_000
 
-    on_exit(fn ->
-      _result = Flow.schedule_delete(client, %{id: schedule_id})
-    end)
-
-    assert {:ok, created} =
-             Flow.schedule_create(client, %{
-               id: schedule_id,
-               kind: "interval",
-               every_ms: every_ms,
-               start_at_ms: due_at_ms,
-               catchup_policy: "fire_once",
-               target: %{
-                 id_prefix: target_prefix,
-                 type: "scheduled-integration",
-                 partition_key: schedule_id
-               }
-             })
+    {schedule_id, created, fired} =
+      fire_overdue_schedule(client, %{
+        kind: "interval",
+        every_ms: every_ms,
+        start_at_ms: System.system_time(:millisecond) - 10 * every_ms,
+        catchup_policy: "fire_once"
+      })
 
     assert created["catchup_policy"] == "fire_once"
     assert is_integer(created["created_at_ms"])
@@ -1361,12 +1346,6 @@ defmodule FerricStore.ClientIntegrationTest do
     assert created["timezone"] == nil
     assert Map.has_key?(created, "overlap_retry_ms")
     assert created["overlap_retry_ms"] == nil
-
-    assert {:ok, fired} =
-             Flow.schedule_fire_due(client, %{
-               worker: "#{suffix}-worker",
-               limit: 1
-             })
 
     assert fired["claimed"] == 1
     assert fired["fired"] == 1
@@ -1392,7 +1371,7 @@ defmodule FerricStore.ClientIntegrationTest do
 
     assert {:ok, immediate} =
              Flow.schedule_fire_due(client, %{
-               worker: "#{suffix}-worker",
+               worker: "#{schedule_id}-worker",
                limit: 1
              })
 
@@ -1404,6 +1383,39 @@ defmodule FerricStore.ClientIntegrationTest do
              Flow.schedule_delete(client, %{id: schedule_id})
 
     assert FerricStore.ping(old_client) == "PONG"
+  end
+
+  # The server looks for due schedules itself, once a second. When it does so between the two
+  # calls here, nothing is left to fire, and another schedule has to show what the call does.
+  defp fire_overdue_schedule(client, attributes, tries \\ 5) do
+    schedule_id = unique("schedule-catchup")
+    on_exit(fn -> Flow.schedule_delete(client, %{id: schedule_id}) end)
+
+    target = %{
+      id_prefix: "#{schedule_id}-target",
+      type: "scheduled-integration",
+      partition_key: schedule_id
+    }
+
+    assert {:ok, created} =
+             Flow.schedule_create(
+               client,
+               Map.merge(attributes, %{id: schedule_id, target: target})
+             )
+
+    assert {:ok, fired} =
+             Flow.schedule_fire_due(client, %{worker: "#{schedule_id}-worker", limit: 1})
+
+    if fired["claimed"] == 0 and tries > 1 and fired_by_server?(client, schedule_id) do
+      fire_overdue_schedule(client, attributes, tries - 1)
+    else
+      {schedule_id, created, fired}
+    end
+  end
+
+  defp fired_by_server?(client, schedule_id) do
+    {:ok, schedule} = Flow.schedule_get(client, %{id: schedule_id})
+    schedule["fire_count"] == 1
   end
 
   test "flow terminal helpers cover retry, fail, and cancel", %{client: client} do

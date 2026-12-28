@@ -66,6 +66,45 @@ defmodule FerricStore.WorkerIntegrationTest do
     end
   end
 
+  # Over HTTP/1.1 a client takes one request at a time and refuses the others. All the
+  # handlers end at once here, while leases are renewed.
+  test "handlers that end together settle all their Flows at the first try", %{
+    client: client,
+    type: type
+  } do
+    {:ok, own_client} = FerricStore.start_link([url: @url] ++ http_credentials())
+    on_exit(fn -> FerricStore.close(own_client) end)
+    workflow = Workflow.new(own_client, type, initial_state: "work", lease_ms: 2_000)
+    ids = for i <- 1..32, do: "#{type}-#{i}"
+    for id <- ids, do: assert("OK" == Workflow.start(workflow, id))
+    test_pid = self()
+
+    handler = fn _job ->
+      send(test_pid, {:ready, self()})
+      receive do: (:go -> :complete)
+    end
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        start_supervised!(
+          {WorkflowWorker,
+           workflow: workflow,
+           handlers: %{"work" => handler},
+           batch_size: 32,
+           concurrency: 32,
+           poll_interval: 10}
+        )
+
+        ready = for _ <- ids, do: assert_receive({:ready, _handler}, 5_000)
+        Process.sleep(660)
+        for {:ready, handler} <- ready, do: send(handler, :go)
+        assert completed?(client, ids, 200)
+      end)
+
+    refute log =~ "was not settled"
+    for id <- ids, do: assert(%{"fencing_token" => 1} = FerricStore.Flow.get(client, id))
+  end
+
   test "a workflow worker serves every state while the first one stays busy", %{
     client: client,
     type: type
@@ -167,6 +206,16 @@ defmodule FerricStore.WorkerIntegrationTest do
 
     moving = "#{type}-moving"
     assert_receive {:reached_b, ^moving}, 5_000
+  end
+
+  defp completed?(_client, _ids, 0), do: false
+
+  defp completed?(client, ids, tries) do
+    done? = &match?(%{"state" => "completed"}, FerricStore.Flow.get(client, &1))
+
+    if Enum.all?(ids, done?),
+      do: true,
+      else: Process.sleep(50) && completed?(client, ids, tries - 1)
   end
 
   defp http_credentials do

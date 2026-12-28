@@ -391,11 +391,12 @@ defmodule FerricStore.SDK.Native.ClientLifecycleTest do
     {:ok, client} =
       SDK.start_link(
         seeds: [{"127.0.0.1", NativeServer.port(server)}],
-        topology_refresh_timeout: 80
+        # The start has this long too.
+        topology_refresh_timeout: 400
       )
 
     refresh = Task.async(fn -> SDK.refresh_topology(client) end)
-    assert Task.yield(refresh, 1_500) == {:ok, {:error, :timeout}}
+    assert Task.yield(refresh, 2_500) == {:ok, {:error, :timeout}}
     assert ClientRuntime.state(client).topology_manager.refresh_operation == nil
   end
 

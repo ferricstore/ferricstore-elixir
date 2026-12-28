@@ -12,8 +12,8 @@ defmodule FerricStore.SDK.Native.RetrySchedulerTest do
     assert :waiting = RetryScheduler.batch(batch_id, reason)
     refute_received {:retry_request, ^request_tag}
     refute_received {:retry_batch, ^batch_id}
-    assert_receive {:retry_request, ^request_tag}, 100
-    assert_receive {:retry_batch, ^batch_id}, 100
+    assert_receive {:retry_request, ^request_tag}
+    assert_receive {:retry_batch, ^batch_id}
   end
 
   test "zero-delay retries remain synchronous" do

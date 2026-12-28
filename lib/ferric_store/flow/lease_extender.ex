@@ -10,6 +10,9 @@ defmodule FerricStore.Flow.LeaseExtender do
   @at_once 16
   @backpressure_retries 2
   @backpressure_wait_ms 10
+  # What one turn waits at most for calls that go first. A handler that is killed while
+  # it waits never says that it is done.
+  @give_way_ms 100
 
   @spec extend_all(
           pid(),
@@ -23,7 +26,10 @@ defmodule FerricStore.Flow.LeaseExtender do
   def extend_all(client, lease_ms, flags, held, gone?) do
     case concurrency(client) do
       1 ->
+        until = now_ms() + @give_way_ms
+
         Enum.map(held, fn {index, job} ->
+          give_way(flags, until)
           {index, job, extend(client, lease_ms, flags, index, job, gone?)}
         end)
 
@@ -38,6 +44,19 @@ defmodule FerricStore.Flow.LeaseExtender do
           timeout: :infinity
         )
         |> Enum.map(fn {:ok, answer} -> answer end)
+    end
+  end
+
+  @doc "Where `flags` count the calls that wait for room in the client."
+  @spec waiting_index(:atomics.atomics_ref()) :: pos_integer()
+  def waiting_index(flags), do: :atomics.info(flags).size - 1
+
+  defp give_way(flags, until) do
+    if :atomics.get(flags, waiting_index(flags)) > 0 and now_ms() < until do
+      receive do
+      after
+        1 -> give_way(flags, until)
+      end
     end
   end
 
@@ -94,4 +113,6 @@ defmodule FerricStore.Flow.LeaseExtender do
   end
 
   defp client_limit(_client), do: nil
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
 end
