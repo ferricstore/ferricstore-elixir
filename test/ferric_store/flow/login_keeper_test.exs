@@ -722,8 +722,9 @@ defmodule FerricStore.Flow.LoginKeeperTest do
       assert "PONG" == FerricStore.ping(client)
       assert {:http_date, offset_ms} = ClientSession.server_clock(client)
       estimated_server_ms = System.monotonic_time(:millisecond) + offset_ms
-      # Conservative -1_000ms margin applied to 2026-12-30T22:03:27Z (1_798_668_207_000)
-      assert abs(estimated_server_ms - 1_798_668_206_000) < 2_000
+      # Conservative +1_000ms shift on server_now (reduces remaining_ms by 1_000ms)
+      # applied to 2026-12-30T22:03:27Z (1_798_668_207_000)
+      assert abs(estimated_server_ms - 1_798_668_208_000) < 1_000
     end
   end
 

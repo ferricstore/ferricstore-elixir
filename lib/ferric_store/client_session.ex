@@ -84,7 +84,10 @@ defmodule FerricStore.ClientSession do
   def record_http_date(clock, date_ms, mono_ms)
       when is_integer(date_ms) and is_integer(mono_ms) do
     if :atomics.get(clock, 2) < @precision_exact do
-      :atomics.put(clock, 1, date_ms - @http_date_margin_ms - mono_ms)
+      # HTTP Date truncates sub-seconds (date_ms <= server_now < date_ms + 1_000).
+      # Shift server_now forward by +1_000 ms so remaining_ms = expires_at_ms - server_now
+      # carries a conservative -1_000 ms margin and never overestimates TTL.
+      :atomics.put(clock, 1, date_ms + @http_date_margin_ms - mono_ms)
       :atomics.put(clock, 2, @precision_http_date)
     end
 

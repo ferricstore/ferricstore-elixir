@@ -99,9 +99,36 @@ defmodule FerricStore.Flow.LoginScheduleTest do
 
       mono_after = System.monotonic_time(:millisecond)
       assert {:http_date, offset_ms} = ClientSession.read_clock(clock)
-      expected_server_now = 1_798_668_207_000 - 1_000
+      expected_server_now = 1_798_668_207_000 + 1_000
       assert offset_ms >= expected_server_now - mono_after
       assert offset_ms <= expected_server_now - mono_before
+
+      # Verify a truncated HTTP Date (server_now = date_ms + 900) with 2s TTL
+      # schedules conservatively (< 2_000 ms), never overestimating remaining TTL.
+      mono_now = 5_000
+      truncated_date_ms = 1_798_668_207_000
+      true_server_now = truncated_date_ms + 900
+      ClientSession.record_http_date(clock, truncated_date_ms, mono_now)
+      reading = ClientSession.read_clock(clock)
+
+      renewal = %TemporaryLoginRenewal{
+        username: "w.1",
+        expires_at_ms: true_server_now + 2_000,
+        max_expires_at_ms: true_server_now + 6_000
+      }
+
+      assert {:schedule, delay_ms, _state} =
+               LoginSchedule.on_renewal(
+                 LoginSchedule.new(),
+                 renewal,
+                 %{},
+                 reading,
+                 mono_now,
+                 0,
+                 fn -> 1.0 end
+               )
+
+      assert delay_ms <= 1_200
     end
 
     test "Tier 2b calibrates exact server clock from claimed Flow lease_expires_at_ms or lease_deadline_ms and reschedules sooner" do
