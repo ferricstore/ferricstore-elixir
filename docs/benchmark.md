@@ -57,7 +57,7 @@ mix run bench/flow_query_client_benchmark.exs \
 
 ## Live `ferricstore2` workflow throughput
 
-Start `ferricstore2 v0.2.15` locally (using `scripts/ensure_ferricstore2.sh` or `FERRICSTORE_BINARY`):
+Start `ferricstore2 v0.2.17` locally (using `scripts/ensure_ferricstore2.sh` or `FERRICSTORE_BINARY`):
 
 ```bash
 FERRICSTORE_BIN="$(scripts/ensure_ferricstore2.sh)"

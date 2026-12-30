@@ -10,6 +10,7 @@ defmodule FerricStore.Queue.WorkerBatch do
   # settled by its handler or released, never both.
 
   alias FerricStore.Flow.LeaseKeeper
+  alias FerricStore.LoginExpiringEvent
   alias FerricStore.Queue.WorkerDrain
 
   # What a handler that traps exits has to clean up in, as under a supervisor.
@@ -33,7 +34,8 @@ defmodule FerricStore.Queue.WorkerBatch do
           required(:take_back) => (-> [map()]),
           optional(:supervisor) => pid() | nil,
           optional(:lease_ms) => pos_integer() | nil,
-          optional(:shutdown) => WorkerDrain.shutdown() | nil
+          optional(:shutdown) => WorkerDrain.shutdown() | nil,
+          optional(:on_login_expiring) => (LoginExpiringEvent.t() -> any()) | nil
         }
 
   @spec concurrency(keyword()) :: {:ok, pos_integer()} | {:error, term()}
@@ -113,7 +115,12 @@ defmodule FerricStore.Queue.WorkerBatch do
         job
       end
 
-    %{state | waiting: [], drain: WorkerDrain.hand_back(drain, plan.client, waiting ++ taken)}
+    drain =
+      drain
+      |> WorkerDrain.hand_back(plan.client, waiting ++ taken)
+      |> WorkerDrain.notify_login_expiring(Map.get(plan, :on_login_expiring))
+
+    %{state | waiting: [], drain: drain}
   end
 
   defp start_waiting(%{waiting: [{job, index} | waiting], running: running, plan: plan} = state)
@@ -160,6 +167,9 @@ defmodule FerricStore.Queue.WorkerBatch do
 
       {:ferricstore_worker_drain, request} when is_nil(state.drain) ->
         begin_drain(state, WorkerDrain.accept(request))
+
+      {:ferricstore_login_expiring, %LoginExpiringEvent{} = event} when is_nil(state.drain) ->
+        begin_drain(state, WorkerDrain.login_expiring(plan.shutdown, event))
 
       {:ferricstore_job_handled, pid} ->
         let_settle(state, pid)

@@ -29,8 +29,11 @@ emails = FerricStore.Queue.new(client, "email", lease_ms: 60_000)
     Workers share it over native TCP (`ferric://`/`ferrics://`) and HTTP/2; over HTTP/1.1
     (`http2: false`, default 1 concurrent request per connection), give blocking workers
     `max_connections` above 1, `http2: true`, or a dedicated client.
-  * The connection uses `ferrics://` or `https://`, and a user of its own; see
-    [Sign in](configuration.md#sign-in).
+  * The connection uses `ferrics://` or `https://`, and a user of its own or a scoped
+    [temporary login](configuration.md#temporary-logins); see [Sign in](configuration.md#sign-in).
+    Workers signed in with renewable temporary logins renew them automatically until
+    `max_expires_at_ms`, then drain held Flows cleanly and invoke `:on_login_expiring`
+    before stopping.
   * The lease says how soon others take over from a worker that died; see [Size the lease](queues.md#size-the-lease).
   * Every handler can run twice; see [Safe to repeat](retries.md#safe-to-repeat). [The checker](check.md) runs in
     your CI, and somebody looked at what it recommends.

@@ -12,27 +12,27 @@ defmodule FerricStore.Architecture.DocumentationContractTest do
     end
   end
 
-  test "the release requires ferricstore2 v0.2.15 without changing wire v1" do
+  test "the release requires ferricstore2 v0.2.17 without changing wire v1" do
     assert Mix.Project.config()[:version] == "0.23.0"
-    assert FerricStore.minimum_server_version() == "0.2.15"
-    assert FerricStore.SDK.minimum_server_version() == "0.2.15"
-    assert FerricStore.server_version_requirement() == "~> 0.2.15"
-    assert FerricStore.SDK.server_version_requirement() == "~> 0.2.15"
+    assert FerricStore.minimum_server_version() == "0.2.17"
+    assert FerricStore.SDK.minimum_server_version() == "0.2.17"
+    assert FerricStore.server_version_requirement() == "~> 0.2.17"
+    assert FerricStore.SDK.server_version_requirement() == "~> 0.2.17"
     assert FerricStore.Compatibility.protocol_version() == 1
 
     requirement = Version.parse_requirement!(FerricStore.server_version_requirement())
 
-    for version <- ["0.2.15", "0.2.16", "0.2.99"],
+    for version <- ["0.2.17", "0.2.18", "0.2.99"],
         do: assert(Version.match?(version, requirement), version)
 
-    for version <- ["0.2.14", "0.3.0"],
+    for version <- ["0.2.16", "0.3.0"],
         do: refute(Version.match?(version, requirement), version)
 
     compatibility = File.read!(Path.join(@root, "lib/ferric_store/compatibility.ex"))
-    assert compatibility =~ "SDK 0.23.0 requires `ferricstore2` `~> 0.2.15`"
+    assert compatibility =~ "SDK 0.23.0 requires `ferricstore2` `~> 0.2.17`"
 
     for path <- ["README.md", "docs/quickstart.md"] do
-      assert path |> then(&File.read!(Path.join(@root, &1))) =~ "`~> 0.2.15`"
+      assert path |> then(&File.read!(Path.join(@root, &1))) =~ "`~> 0.2.17`"
     end
   end
 

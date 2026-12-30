@@ -1,6 +1,6 @@
 # FerricStore Elixir SDK
 
-Official Elixir client SDK for the Rust **`ferricstore2`** workflow server (`v0.2.15`).
+Official Elixir client SDK for the Rust **`ferricstore2`** workflow server (`v0.2.17`).
 
 Background work that survives a crash. Put a job into a queue, or an order into a workflow, and the server keeps it on disk until it is done: if a worker
 dies in the middle, another one goes on.
@@ -35,12 +35,12 @@ def deps do
 end
 ```
 
-You need Elixir 1.20 or newer and the Rust **`ferricstore2`** workflow server (`~> 0.2.15`).
+You need Elixir 1.20 or newer and the Rust **`ferricstore2`** workflow server (`~> 0.2.17`).
 
 Download `ferricstore2` from the [releases](https://github.com/ferricstore/ferricstore2/releases) (Linux and macOS, x64 and arm64):
 
 ```bash
-VERSION=0.2.15 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+VERSION=0.2.17 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
 curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
 export FERRICSTORE_BINARY=$PWD/ferricstore2-v$VERSION-$PLATFORM/ferricstore2
 ```
@@ -57,7 +57,7 @@ Or run `ferricstore2` as a standalone server and connect over native TCP (`ferri
 "$FERRICSTORE_BINARY" --data-dir ./.ferricstore --host 127.0.0.1 --port 6388
 ```
 
-That binds to loopback on your own machine. For production deployments, enable TLS and configure ACL users; see [Sign in](docs/configuration.md#sign-in).
+That binds to loopback on your own machine. For production deployments, enable TLS and configure ACL users or short-lived [temporary logins](docs/configuration.md#temporary-logins) (which workers renew automatically until their `MAX` ceiling).
 
 ## Work that has steps
 
@@ -106,7 +106,7 @@ All guides are in the [index](docs/index.md).
 
 ## Versions
 
-SDK `0.23.0` requires `ferricstore2` `~> 0.2.15`, and is tested against `ferricstore2` `v0.2.15` over both native TCP and authenticated TLS HTTP/1.1.
+SDK `0.23.0` requires `ferricstore2` `~> 0.2.17`, and is tested against `ferricstore2` `v0.2.17` over both native TCP and authenticated TLS HTTP/1.1.
 
 The SDK is a public beta: functions may change before `1.0`. The [changelog](CHANGELOG.md) lists what does.
 

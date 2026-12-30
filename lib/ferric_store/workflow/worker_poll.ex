@@ -5,7 +5,7 @@ defmodule FerricStore.Workflow.WorkerPoll do
   # waits at the server for all of them, so that no state waits for another one.
 
   alias FerricStore.Flow
-  alias FerricStore.Flow.{ClaimPreference, WorkerClaim}
+  alias FerricStore.Flow.{ClaimPreference, LoginKeeper, LoginSchedule, WorkerClaim}
   alias FerricStore.Workflow
 
   # A server looks at so many pairs of state and partition for one claim.
@@ -41,6 +41,9 @@ defmodule FerricStore.Workflow.WorkerPoll do
 
     case WorkerClaim.run(claim_opts, source, &run(worker.workflow, states, &1)) do
       {:error, error} ->
+        if LoginSchedule.auth_error?(error),
+          do: LoginKeeper.notify_auth_error(worker.login_keeper)
+
         # It would be refused again on every poll.
         if ClaimPreference.refused?(error, claim_opts), do: {:refused, error}, else: []
 

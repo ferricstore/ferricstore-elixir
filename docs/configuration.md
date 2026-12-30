@@ -67,6 +67,68 @@ partition looks everywhere, so a user with such a pattern has to name one.
 
 Send passwords over TLS only. On the native transport the password goes over the line as it is.
 
+## Temporary logins
+
+Rather than handing out static credentials to ephemeral or autoscaled workers, an issuer with
+`+acl|issue` can mint short-lived, least-privilege credentials scoped to specific Flow types
+and tenant key patterns (`ferricstore2` `v0.2.17` or newer at cluster format level 4):
+
+```elixir
+login =
+  FerricStore.issue_temporary_login(client,
+    ttl_seconds: 300,
+    max_seconds: 3_600,
+    name: "mailer",
+    types: ["mail", "sms"],
+    rules: ["~acme:*", "+@worker"]
+  )
+
+true = FerricStore.TemporaryLogin.can_self_renew?(login)
+
+# Passwords are always redacted by inspect/1 and to_string/1.
+true = String.contains?(inspect(login), "[REDACTED]")
+
+renewal = FerricStore.renew_temporary_login(client, login.username, 600)
+true = renewal.expires_at_ms >= login.expires_at_ms
+
+logins = FerricStore.list_temporary_logins(client)
+true = Enum.any?(logins, &(&1.username == login.username))
+
+1 = FerricStore.revoke_temporary_logins(client, login.username)
+```
+
+For explicit `{:ok, value}` / `{:error, reason}` tuples use `FerricStore.ACL.TemporaryLogins`
+(or `FerricStore.SDK.issue_temporary_login/2`, `renew_temporary_login/4`,
+`revoke_temporary_logins/3`, and `list_temporary_logins/2`).
+
+### Automatic zero-config worker self-renewal
+
+When a `FerricStore.Queue.Worker` (pull or push) or `FerricStore.Workflow.Worker` connects
+using a temporary login issued with `:max_seconds`, it automatically starts a linked
+`FerricStore.Flow.LoginKeeper` with zero configuration required:
+
+  * Clients with no username or username `"default"` send zero extra commands.
+  * On startup, the keeper probes `ACL RENEW <username> TTL 604800`. Permanent users and
+    non-renewable logins (`max_expires_at_ms == nil`) are silently ignored with zero retries.
+  * Renewable logins are renewed automatically at `40%..60%` of their remaining server-clock
+    lifetime (clamped to remaining headroom before `max_expires_at_ms`).
+  * **Clock-skew safety:** Expiration at `max_expires_at_ms` is always a pure server-clock
+    comparison (`expires_at_ms >= max_expires_at_ms`). Remaining lifetime is tracked on the
+    monotonic clock using a 4-tier calibration hierarchy: (1) server clock hints in
+    `ACL RENEW` or `STARTUP` when present, (2) HTTP `Date` response headers (minus a 1s
+    conservative margin) and exact Flow claim lease timestamps (`lease_expires_at_ms` /
+    `lease_deadline_ms - lease_ms`), (3) the anchored monotonic offset once calibrated, and
+    (4) a bounded wall-clock fallback that switches to a safe short cadence whenever client
+    clock skew is detected.
+  * Transient errors (`BUSY`, `REROUTE`, `ERR flow store unavailable`, timeouts, and
+    disconnects) retry with exponential backoff (`1s -> 2s -> 4s -> 8s -> 16s`, capped at
+    `30s`).
+  * When `max_expires_at_ms` is reached or the login is revoked (`WRONGPASS`, `NOAUTH`,
+    `ERR no temporary login`, `NOPERM`), the worker stops claiming immediately, drains held
+    Flows cleanly, invokes the optional `:on_login_expiring` callback once with a
+    `FerricStore.LoginExpiringEvent` (rescuing any exception so draining completes), and
+    exits normally.
+
 ## TLS
 
 `ferrics://` and `https://` check the certificate of the server against the authorities of your operating system, and its name

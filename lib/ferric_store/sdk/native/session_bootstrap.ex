@@ -1,6 +1,7 @@
 defmodule FerricStore.SDK.Native.SessionBootstrap do
   @moduledoc false
 
+  alias FerricStore.ClientSession
   alias FerricStore.Protocol.Opcodes
   alias FerricStore.SDK.Native.{Connection, ServerContract, Topology}
 
@@ -16,6 +17,7 @@ defmodule FerricStore.SDK.Native.SessionBootstrap do
 
     with {:ok, timeout} <- request_timeout.(),
          {:ok, hello} <- hello(conn, Keyword.fetch!(opts, :client_name), timeout),
+         :ok <- ClientSession.observe_hello(Keyword.get(opts, :server_clock), hello),
          :ok <- ServerContract.validate(hello),
          :ok <- require_credentials(hello, Keyword.get(opts, :password)),
          {:ok, timeout} <- request_timeout.(),

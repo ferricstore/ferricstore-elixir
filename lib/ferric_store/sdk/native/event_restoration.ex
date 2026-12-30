@@ -86,6 +86,9 @@ defmodule FerricStore.SDK.Native.EventRestoration do
         State.live_event_connection?(state) ->
           State.put_event_restore(state, EventRestore.reset(restore))
 
+        auth_failure?(reason) ->
+          State.put_event_restore(state, EventRestore.reset(restore))
+
         true ->
           schedule_retry(state, restore.attempt, reason)
       end
@@ -120,10 +123,14 @@ defmodule FerricStore.SDK.Native.EventRestoration do
 
   @spec connection_failed(State.t(), term()) :: State.t()
   def connection_failed(%State{} = state, reason) do
-    if State.event_subscriptions_empty?(state),
+    if State.event_subscriptions_empty?(state) or auth_failure?(reason),
       do: state,
       else: schedule_retry(state, EventRestore.next_attempt(State.event_restore(state)), reason)
   end
+
+  defp auth_failure?({:auth, _reason}), do: true
+  defp auth_failure?({:connect_failed, {:auth, _reason}}), do: true
+  defp auth_failure?(_reason), do: false
 
   defp restore_payload(state) do
     cond do

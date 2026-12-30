@@ -12,8 +12,8 @@ defmodule FerricStore.Queue.WorkerDrain do
   # that its parent's `{:EXIT, parent, reason}` waits in its mailbox. The worker
   # sends it to itself again when all is handed back, and ends with it.
 
-  alias FerricStore.{Flow, RequestLimits}
-  alias FerricStore.Flow.LeaseKeeper
+  alias FerricStore.{Flow, LoginExpiringEvent, RequestLimits}
+  alias FerricStore.Flow.{LeaseKeeper, LoginKeeper}
 
   @default_timeout 25_000
   @max_timeout 4_294_967_295
@@ -23,7 +23,16 @@ defmodule FerricStore.Queue.WorkerDrain do
   @shutdown_margin 10_000
 
   @enforce_keys [:reply_to, :reason, :deadline]
-  defstruct [:reply_to, :reason, :deadline, :ended, released: 0, timed_out: false, error: nil]
+  defstruct [
+    :reply_to,
+    :reason,
+    :deadline,
+    :ended,
+    :login_expiring,
+    released: 0,
+    timed_out: false,
+    error: nil
+  ]
 
   @type t :: %__MODULE__{}
   @type shutdown :: %{parent: pid() | nil, timeout: timeout()}
@@ -48,8 +57,14 @@ defmodule FerricStore.Queue.WorkerDrain do
     parent = parent(shutdown)
 
     receive do
-      {:EXIT, ^parent, _reason} = ended -> shutdown(shutdown, ended)
-      {:ferricstore_worker_drain, request} -> accept(request)
+      {:EXIT, ^parent, _reason} = ended ->
+        shutdown(shutdown, ended)
+
+      {:ferricstore_worker_drain, request} ->
+        accept(request)
+
+      {:ferricstore_login_expiring, %LoginExpiringEvent{} = event} ->
+        login_expiring(shutdown, event)
     after
       0 -> nil
     end
@@ -115,6 +130,34 @@ defmodule FerricStore.Queue.WorkerDrain do
     %__MODULE__{reply_to: nil, reason: "shutdown", deadline: deadline, ended: ended}
   end
 
+  @spec login_expiring(shutdown() | nil, LoginExpiringEvent.t()) :: t()
+  def login_expiring(shutdown, %LoginExpiringEvent{} = event) do
+    timeout =
+      if is_map(shutdown),
+        do: Map.get(shutdown, :timeout, @default_timeout),
+        else: @default_timeout
+
+    deadline = if timeout == :infinity, do: :infinity, else: now_ms() + timeout
+
+    %__MODULE__{
+      reply_to: nil,
+      reason: "login_expiring",
+      deadline: deadline,
+      login_expiring: {:pending, event}
+    }
+  end
+
+  @spec notify_login_expiring(t(), (LoginExpiringEvent.t() -> any()) | nil) :: t()
+  def notify_login_expiring(%__MODULE__{login_expiring: {:pending, event}} = drain, callback) do
+    LoginKeeper.invoke_callback(callback, event)
+    %{drain | login_expiring: :notified}
+  end
+
+  def notify_login_expiring(%__MODULE__{} = drain, _callback), do: drain
+
+  @spec stop_on_login_expiring?(t()) :: boolean()
+  def stop_on_login_expiring?(%__MODULE__{login_expiring: value}), do: value != nil
+
   @spec accept(map()) :: t()
   def accept(%{reply_to: reply_to, reason: reason, timeout: timeout, sent_at: sent_at}) do
     # Another node's monotonic time says nothing here.
@@ -153,6 +196,8 @@ defmodule FerricStore.Queue.WorkerDrain do
     send(self(), ended)
     :ok
   end
+
+  def reply(%__MODULE__{reply_to: nil}), do: :ok
 
   def reply(%__MODULE__{reply_to: reply_to} = drain) do
     result =

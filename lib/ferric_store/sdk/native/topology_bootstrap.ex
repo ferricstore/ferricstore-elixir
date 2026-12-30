@@ -23,6 +23,7 @@ defmodule FerricStore.SDK.Native.TopologyBootstrap do
       username: Keyword.get(opts, :username),
       password: Keyword.get(opts, :password),
       client_name: Keyword.fetch!(opts, :client_name),
+      server_clock: Keyword.get(opts, :server_clock),
       events: Keyword.get(opts, :events, []),
       deadline: DeadlineBudget.new(Keyword.fetch!(opts, :timeout))
     }
@@ -82,6 +83,7 @@ defmodule FerricStore.SDK.Native.TopologyBootstrap do
       with {:ok, topology, events} <-
              SessionBootstrap.establish(connection,
                client_name: context.client_name,
+               server_clock: context.server_clock,
                username: context.username,
                password: context.password,
                events: context.events,

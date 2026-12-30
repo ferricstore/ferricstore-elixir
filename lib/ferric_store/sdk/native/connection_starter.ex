@@ -24,6 +24,7 @@ defmodule FerricStore.SDK.Native.ConnectionStarter do
     :username,
     :password,
     :client_name,
+    :server_clock,
     :endpoint_validator,
     :deadline,
     timeout: @default_timeout
@@ -95,6 +96,7 @@ defmodule FerricStore.SDK.Native.ConnectionStarter do
       with {:ok, nil, _events} <-
              SessionBootstrap.establish(conn,
                client_name: state.client_name,
+               server_clock: state.server_clock,
                username: state.username,
                password: state.password,
                request_timeout: fn -> request_timeout(state) end

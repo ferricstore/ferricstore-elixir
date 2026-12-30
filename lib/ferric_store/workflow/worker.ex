@@ -108,13 +108,15 @@ defmodule FerricStore.Workflow.Worker do
   `:handlers`, `:concurrency`, `:batch_size`, `:poll_interval` and `:claim_opts` are the
   options of `start_link/1`. `:states` are the keys of the handlers, `:lease_ms` is the lease
   that it extends, `nil` for none, `:shutdown` what it does when it is stopped,
-  `:task_supervisor` runs the handlers, and `:drained` is `true` after `drain/2`.
+  `:task_supervisor` runs the handlers, `:login_keeper` is the automatic temporary-login
+  renewal process (`nil` when none applies), `:on_login_expiring` is the optional callback
+  invoked before draining at login expiry, and `:drained` is `true` after `drain/2`.
   """
 
   use GenServer
 
-  alias FerricStore.{FailureFormatter, Types, Workflow}
-  alias FerricStore.Flow.LeaseKeeper
+  alias FerricStore.{FailureFormatter, LoginExpiringEvent, Types, Workflow}
+  alias FerricStore.Flow.{LeaseKeeper, LoginKeeper}
   alias FerricStore.Queue.{WorkerBatch, WorkerDrain}
   alias FerricStore.Workflow.{Outcome, WorkerPoll}
 
@@ -126,6 +128,8 @@ defmodule FerricStore.Workflow.Worker do
     :handlers,
     :states,
     :task_supervisor,
+    :login_keeper,
+    :on_login_expiring,
     :concurrency,
     :batch_size,
     :poll_interval,
@@ -158,6 +162,9 @@ defmodule FerricStore.Workflow.Worker do
       unless given. See [The lease of a Flow](#module-the-lease-of-a-flow).
     * `:drain_timeout` - how long running handlers may go on when the worker is stopped by
       its supervisor, in milliseconds or `:infinity`, `25_000` unless given.
+    * `:on_login_expiring` - optional one-arity function receiving a
+      `FerricStore.LoginExpiringEvent` when the worker's temporary login reaches its
+      maximum lifetime or is revoked and the worker begins draining.
 
   Returns `{:ok, pid}`, or `{:error, reason}`, such as
   `{:invalid_option, :handlers, value}`.
@@ -224,9 +231,12 @@ defmodule FerricStore.Workflow.Worker do
   def init(opts) do
     with {:ok, %Workflow{} = workflow} <- require_workflow(Keyword.get(opts, :workflow)),
          {:ok, handlers} <- require_handlers(Keyword.get(opts, :handlers)),
+         {:ok, on_login_expiring} <-
+           validate_on_login_expiring(Keyword.get(opts, :on_login_expiring)),
          {:ok, concurrency} <- WorkerBatch.concurrency(opts),
          {:ok, drain_timeout} <- WorkerDrain.shutdown_timeout(opts),
-         {:ok, supervisor} <- Task.Supervisor.start_link() do
+         {:ok, supervisor} <- Task.Supervisor.start_link(),
+         {:ok, login_keeper} <- LoginKeeper.maybe_start_link(workflow.client, self()) do
       claim_opts = Keyword.get(opts, :claim_opts, [])
 
       state = %__MODULE__{
@@ -234,6 +244,8 @@ defmodule FerricStore.Workflow.Worker do
         handlers: handlers,
         states: Map.keys(handlers),
         task_supervisor: supervisor,
+        login_keeper: login_keeper,
+        on_login_expiring: on_login_expiring,
         concurrency: concurrency,
         batch_size: Keyword.get(opts, :batch_size, @default_batch_size),
         poll_interval: Keyword.get(opts, :poll_interval, @default_poll_interval),
@@ -251,10 +263,23 @@ defmodule FerricStore.Workflow.Worker do
   def handle_info({:ferricstore_worker_drain, request}, state),
     do: {:noreply, finish_drain(state, WorkerDrain.accept(request))}
 
+  def handle_info(
+        {:ferricstore_login_expiring, %LoginExpiringEvent{} = event},
+        %{drained: true} = state
+      ) do
+    LoginKeeper.invoke_callback(state.on_login_expiring, event)
+    {:stop, :normal, state}
+  end
+
+  def handle_info({:ferricstore_login_expiring, %LoginExpiringEvent{} = event}, state) do
+    state = finish_drain(state, WorkerDrain.login_expiring(state.shutdown, event))
+    {:stop, :normal, state}
+  end
+
   def handle_info(:poll, %{drained: false} = state) do
     case poll_states(state) do
       {:drained, drain} ->
-        {:noreply, finish_drain(state, drain)}
+        finish_or_stop_drain(state, drain)
 
       {:refused, error} ->
         {:stop, {:claim_refused, error}, state}
@@ -271,7 +296,22 @@ defmodule FerricStore.Workflow.Worker do
 
   def handle_info(_message, state), do: {:noreply, state}
 
+  @impl true
+  def terminate(_reason, state) do
+    LoginKeeper.stop(state.login_keeper)
+    :ok
+  end
+
+  defp finish_or_stop_drain(state, drain) do
+    next_state = finish_drain(state, drain)
+
+    if WorkerDrain.stop_on_login_expiring?(drain),
+      do: {:stop, :normal, next_state},
+      else: {:noreply, next_state}
+  end
+
   defp finish_drain(state, drain) do
+    drain = WorkerDrain.notify_login_expiring(drain, state.on_login_expiring)
     WorkerDrain.reply(drain)
     %{state | drained: true}
   end
@@ -301,9 +341,13 @@ defmodule FerricStore.Workflow.Worker do
   defp work_on({:refused, _error} = refused, _asked, _state), do: refused
 
   defp work_on(jobs, asked, state) do
+    LoginKeeper.observe_claim(state.login_keeper, jobs, claim_lease_ms(state))
     {_results, drain} = WorkerBatch.run(jobs, plan(state, asked))
     {true, drain}
   end
+
+  defp claim_lease_ms(state),
+    do: Keyword.get(state.claim_opts, :lease_ms) || state.workflow.lease_ms
 
   defp plan(%{workflow: workflow} = state, asked) do
     %{
@@ -312,6 +356,7 @@ defmodule FerricStore.Workflow.Worker do
       supervisor: state.task_supervisor,
       lease_ms: state.lease_ms,
       shutdown: state.shutdown,
+      on_login_expiring: state.on_login_expiring,
       handle: &handle(state.handlers, asked, &1),
       settle: &Outcome.apply(workflow, &1, &2),
       exit: &Outcome.fail(workflow, &1, "handler exit: #{inspect(&2)}"),
@@ -361,4 +406,10 @@ defmodule FerricStore.Workflow.Worker do
   end
 
   defp require_handlers(other), do: {:error, {:invalid_option, :handlers, other}}
+
+  defp validate_on_login_expiring(nil), do: {:ok, nil}
+  defp validate_on_login_expiring(fun) when is_function(fun, 1), do: {:ok, fun}
+
+  defp validate_on_login_expiring(other),
+    do: {:error, {:invalid_option, :on_login_expiring, other}}
 end

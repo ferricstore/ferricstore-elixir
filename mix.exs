@@ -71,6 +71,8 @@ defmodule FerricStore.MixProject do
       groups_for_modules: [
         "Queues and workflows": ~r"^FerricStore\.(Queue|Workflow)",
         Flows: ~r"^FerricStore\.(Flow|SDK\.Flow)",
+        "Temporary logins":
+          ~r"^FerricStore\.(ACL\.TemporaryLogins|TemporaryLogin|TemporaryLoginRenewal|IssuedTemporaryLogin|LoginExpiringEvent)$",
         "Keys and Pub/Sub": ~r"^FerricStore\.(SDK\.KV|PubSub)",
         "Embedded node": ~r"^FerricStore\.Embedded",
         Codecs: ~r"^FerricStore\.Codec",

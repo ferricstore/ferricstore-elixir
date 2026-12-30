@@ -90,15 +90,16 @@ defmodule FerricStore.Queue.Worker do
   `:claim_opts` and `:complete_opts` are the options of `start_link/1`. `:lease_ms` is the
   lease that it extends, `nil` for none, and `:shutdown` what it does when it is stopped.
   `:subscription` and `:receiver_task` are the processes of push mode, `:task_supervisor`
-  runs the handlers,
-  `:drained` is `true` after `drain/2`, and `:pending_complete` are finished jobs that the
-  server does not know about yet.
+  runs the handlers, `:login_keeper` is the automatic temporary-login renewal process
+  (`nil` when none applies), `:on_login_expiring` is the optional callback invoked before
+  draining at login expiry, `:drained` is `true` after `drain/2`, and `:pending_complete`
+  are finished jobs that the server does not know about yet.
   """
 
   use GenServer
 
-  alias FerricStore.Flow.{LeaseKeeper, PushSubscription}
-  alias FerricStore.Queue
+  alias FerricStore.Flow.{LeaseKeeper, LoginKeeper, PushSubscription}
+  alias FerricStore.{LoginExpiringEvent, Queue}
   alias FerricStore.Queue.{WorkerBatch, WorkerDrain, WorkerJobs, WorkerPull, WorkerPush}
 
   @default_batch_size 16
@@ -113,6 +114,8 @@ defmodule FerricStore.Queue.Worker do
     :subscription,
     :receiver_task,
     :task_supervisor,
+    :login_keeper,
+    :on_login_expiring,
     :concurrency,
     :batch_size,
     :poll_interval,
@@ -151,6 +154,9 @@ defmodule FerricStore.Queue.Worker do
     * `:target` - for push: the URL or the options of `FerricStore.start_link/1`.
     * `:initial_credits` - for push: how many jobs the server may send before the first
       ones are done, `64` unless given.
+    * `:on_login_expiring` - optional one-arity function receiving a
+      `FerricStore.LoginExpiringEvent` when the worker's temporary login reaches its
+      maximum lifetime or is revoked and the worker begins draining.
 
   Returns `{:ok, pid}`, or `{:error, reason}`, such as
   `{:invalid_option, :handler, value}`.
@@ -237,12 +243,15 @@ defmodule FerricStore.Queue.Worker do
   def init(opts) do
     with {:ok, %Queue{} = queue} <- require_queue(Keyword.get(opts, :queue)),
          {:ok, handler} <- require_handler(Keyword.get(opts, :handler)),
+         {:ok, on_login_expiring} <-
+           validate_on_login_expiring(Keyword.get(opts, :on_login_expiring)),
          {:ok, concurrency} <- WorkerBatch.concurrency(opts),
          {:ok, drain_timeout} <- WorkerDrain.shutdown_timeout(opts),
          claim_opts = Keyword.get(opts, :claim_opts, []),
          state = %__MODULE__{
            queue: queue,
            handler: handler,
+           on_login_expiring: on_login_expiring,
            target: Keyword.get(opts, :target),
            mode: Keyword.get(opts, :mode, :auto),
            concurrency: concurrency,
@@ -255,14 +264,28 @@ defmodule FerricStore.Queue.Worker do
          },
          {:ok, started} <-
            WorkerPush.start(state, Keyword.get(opts, :initial_credits, @default_initial_credits)),
-         {:ok, supervisor} <- Task.Supervisor.start_link() do
-      {:ok, %{started | task_supervisor: supervisor}}
+         {:ok, supervisor} <- Task.Supervisor.start_link(),
+         {:ok, login_keeper} <- LoginKeeper.maybe_start_link(queue.client, self()) do
+      {:ok, %{started | task_supervisor: supervisor, login_keeper: login_keeper}}
     end
   end
 
   @impl true
   def handle_info({:ferricstore_worker_drain, request}, state),
     do: {:noreply, drain_idle(state, WorkerDrain.accept(request))}
+
+  def handle_info(
+        {:ferricstore_login_expiring, %LoginExpiringEvent{} = event},
+        %{drained: true} = state
+      ) do
+    LoginKeeper.invoke_callback(state.on_login_expiring, event)
+    {:stop, :normal, state}
+  end
+
+  def handle_info({:ferricstore_login_expiring, %LoginExpiringEvent{} = event}, state) do
+    state = drain_idle(state, WorkerDrain.login_expiring(state.shutdown, event))
+    {:stop, :normal, state}
+  end
 
   # That of the parent goes to `terminate/2`, not here.
   def handle_info({:EXIT, _linked, reason}, state) when reason != :normal,
@@ -273,12 +296,17 @@ defmodule FerricStore.Queue.Worker do
   def handle_info(:poll, state) do
     # A drain that waits behind this message must not see one more claim.
     case WorkerDrain.pending(state.shutdown) do
-      nil -> poll(state)
-      drain -> {:noreply, drain_idle(state, drain)}
+      nil ->
+        poll(state)
+
+      drain ->
+        finish_or_stop_drain(state, WorkerJobs.drain_idle(state, drain), state.pending_complete)
     end
   end
 
   def handle_info({:push_batch, jobs}, %{subscription: sub} = state) when is_pid(sub) do
+    LoginKeeper.observe_claim(state.login_keeper, jobs, claim_lease_ms(state))
+
     case WorkerJobs.run(%{state | receiver_task: nil}, jobs) do
       {completed, nil} ->
         if completed != [], do: WorkerJobs.complete(state, completed)
@@ -287,7 +315,7 @@ defmodule FerricStore.Queue.Worker do
         {:noreply, %{state | receiver_task: WorkerPush.receive_next(sub)}}
 
       {completed, drain} ->
-        {:noreply, finish_drain(state, drain, completed)}
+        finish_or_stop_drain(state, drain, completed)
     end
   end
 
@@ -298,6 +326,8 @@ defmodule FerricStore.Queue.Worker do
 
   @impl true
   def terminate(_reason, state) do
+    LoginKeeper.stop(state.login_keeper)
+
     # The server goes on to send jobs until the subscription ends.
     if is_pid(state.subscription),
       do: WorkerJobs.drain_idle(state, WorkerDrain.shutdown(state.shutdown, nil))
@@ -310,6 +340,7 @@ defmodule FerricStore.Queue.Worker do
   defp poll(state) do
     case WorkerPull.run(state) do
       {:claimed, jobs, pending} ->
+        LoginKeeper.observe_claim(state.login_keeper, jobs, claim_lease_ms(state))
         {completed, drain} = WorkerJobs.run(state, jobs)
         polled(state, {pending ++ completed, drain}, 0)
 
@@ -330,19 +361,35 @@ defmodule FerricStore.Queue.Worker do
   end
 
   defp polled(state, {completed, drain}, _delay),
-    do: {:noreply, finish_drain(state, drain, completed)}
+    do: finish_or_stop_drain(state, drain, completed)
 
   defp drain_idle(state, drain),
     do: finish_drain(state, WorkerJobs.drain_idle(state, drain), state.pending_complete)
 
+  defp finish_or_stop_drain(state, drain, completed) do
+    next_state = finish_drain(state, drain, completed)
+
+    if WorkerDrain.stop_on_login_expiring?(drain),
+      do: {:stop, :normal, next_state},
+      else: {:noreply, next_state}
+  end
+
   defp finish_drain(state, drain, completed) do
+    drain = WorkerDrain.notify_login_expiring(drain, state.on_login_expiring)
     {drain, pending} = WorkerJobs.complete_drained(state, drain, completed)
     WorkerDrain.reply(drain)
     %{state | subscription: nil, receiver_task: nil, drained: true, pending_complete: pending}
   end
 
+  defp claim_lease_ms(state), do: Keyword.get(state.claim_opts, :lease_ms) || state.queue.lease_ms
+
   defp require_queue(%Queue{} = queue), do: {:ok, queue}
   defp require_queue(other), do: {:error, {:invalid_option, :queue, other}}
   defp require_handler(fun) when is_function(fun, 1), do: {:ok, fun}
   defp require_handler(other), do: {:error, {:invalid_option, :handler, other}}
+  defp validate_on_login_expiring(nil), do: {:ok, nil}
+  defp validate_on_login_expiring(fun) when is_function(fun, 1), do: {:ok, fun}
+
+  defp validate_on_login_expiring(other),
+    do: {:error, {:invalid_option, :on_login_expiring, other}}
 end

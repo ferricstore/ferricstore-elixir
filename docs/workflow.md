@@ -248,3 +248,25 @@ Flows live longer than a release. Before you deploy:
     `FerricStore.SDK.Flow.stats/3`, and take the handler out when there are none.
   * **Keep the names of steps.** A renamed step runs again.
   * Old and new workers can run together, as long as both know the states that they claim.
+
+## Temporary logins and self-renewal
+
+`FerricStore.Workflow.Worker` automatically starts `FerricStore.Flow.LoginKeeper` when the
+client uses a non-default username. Renewable temporary logins extend themselves until
+`:max_expires_at_ms` using server-calibrated monotonic timing (immune to client wall-clock
+skew), then stop claiming, finish held Flows, invoke `:on_login_expiring` once with a
+`FerricStore.LoginExpiringEvent`, and exit cleanly:
+
+```elixir
+{:ok, _worker} =
+  FerricStore.Workflow.Worker.start_link(
+    workflow: FerricStore.Workflow.new(client, "order", initial_state: "paid"),
+    handlers: %{"paid" => fn _job -> :complete end},
+    on_login_expiring: fn %FerricStore.LoginExpiringEvent{username: user, reason: reason} ->
+      _ = {user, reason}
+      :ok
+    end
+  )
+```
+
+See [Temporary logins](configuration.md#temporary-logins) for full details.

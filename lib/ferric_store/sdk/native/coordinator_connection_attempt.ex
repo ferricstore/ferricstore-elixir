@@ -25,6 +25,7 @@ defmodule FerricStore.SDK.Native.CoordinatorConnectionAttempt do
       username: state.username,
       password: state.password,
       client_name: state.client_name,
+      server_clock: state.server_clock,
       endpoint_validator: state.endpoint_validator,
       timeout: state.topology_refresh_timeout
     ]
