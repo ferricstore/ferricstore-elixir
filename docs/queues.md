@@ -254,3 +254,26 @@ single jobs see [Queries](queries.md), and for alarms see
 Stop a worker with `FerricStore.Queue.Worker.drain/2`, not by stopping its supervisor: that
 kills the handlers in the middle of their work. [Production](production.md#stop-without-losing-time)
 has the few lines it takes.
+
+## Temporary logins and self-renewal
+
+Workers signed in with a renewable temporary login (`FerricStore.issue_temporary_login/2`
+with `:max_seconds`) renew their credentials automatically in both pull and push mode via
+`FerricStore.Flow.LoginKeeper` with zero extra configuration. Pass `:on_login_expiring` to
+observe when a login reaches its maximum lifetime or is revoked and the worker begins a
+graceful drain:
+
+```elixir
+{:ok, _worker} =
+  FerricStore.Queue.Worker.start_link(
+    queue: FerricStore.Queue.new(client, "mail"),
+    handler: fn job -> MyApp.Mailer.deliver(job["payload"]) end,
+    on_login_expiring: fn %FerricStore.LoginExpiringEvent{reason: reason} ->
+      _ = reason
+      :ok
+    end
+  )
+```
+
+See [Temporary logins](configuration.md#temporary-logins) for clock-skew handling, retries,
+and issuing/revoking credentials.

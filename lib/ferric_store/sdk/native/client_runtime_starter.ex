@@ -1,6 +1,8 @@
 defmodule FerricStore.SDK.Native.ClientRuntimeStarter do
   @moduledoc false
 
+  alias FerricStore.ClientSession
+
   alias FerricStore.SDK.Native.{
     AdmissionGate,
     ClientEndpoint,
@@ -29,7 +31,11 @@ defmodule FerricStore.SDK.Native.ClientRuntimeStarter do
       )
       |> AdmissionGate.new()
 
+    server_clock = ClientSession.new_clock()
     :ok = ClientEndpoint.put_submission_admission(endpoint, submission_admission)
+
+    :ok =
+      ClientEndpoint.put_session_metadata(endpoint, Keyword.get(opts, :username), server_clock)
 
     with {:ok, _guard} <-
            start_child(
@@ -55,6 +61,7 @@ defmodule FerricStore.SDK.Native.ClientRuntimeStarter do
       runtime_opts =
         Keyword.merge(opts,
           submission_admission: submission_admission,
+          server_clock: server_clock,
           runtime_supervisor: supervisor,
           connection_supervisor: connection_supervisor,
           operation_supervisor: operation_supervisor,

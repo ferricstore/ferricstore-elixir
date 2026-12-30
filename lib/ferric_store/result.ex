@@ -15,6 +15,11 @@ defmodule FerricStore.Result do
   def error(%Error{} = error), do: {:error, error}
   def error(reason), do: {:error, to_error(reason)}
 
+  defp to_error({:temporary_logins_unsupported, %{message: message}} = reason)
+       when is_binary(message) do
+    %Error{message: message, status: :error, raw: reason}
+  end
+
   defp to_error({status, value}) when status in [:error, :auth, :noperm, :busy, :bad_request] do
     %Error{message: format_reason(value), status: status, raw: value}
   end

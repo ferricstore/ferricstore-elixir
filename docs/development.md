@@ -32,7 +32,7 @@ implementations are left out of the report.
 scripts/test_integration.sh
 ```
 
-The script ensures `ferricstore2 v0.2.15` is available via `scripts/ensure_ferricstore2.sh` (using `FERRICSTORE_BINARY` if set, otherwise downloading and SHA-256 verifying the pinned release binary), starts it natively, waits until it answers, runs `mix test --only integration`, and stops the server.
+The script ensures `ferricstore2 v0.2.17` is available via `scripts/ensure_ferricstore2.sh` (using `FERRICSTORE_BINARY` if set, otherwise downloading and SHA-256 verifying the pinned release binary), starts it natively, waits until it answers, runs `mix test --only integration`, and stops the server.
 `FERRICSTORE_BINARY` takes another binary path, and `FERRICSTORE_TEST_PORT` another port:
 
 ```bash
@@ -45,7 +45,7 @@ The same contract over HTTP/1.1, with TLS and a user who signs in:
 scripts/test_http_integration.sh
 ```
 
-This script starts `ferricstore2 v0.2.15` with HTTPS enabled, makes a certificate authority of its own, bootstraps ACL users via `POST /v1/commands`, checks that nobody gets in without signing in and that a user with few rights is refused a `FLOW.CREATE`, and sets
+This script starts `ferricstore2 v0.2.17` with HTTPS enabled, makes a certificate authority of its own, bootstraps ACL users via `POST /v1/commands`, checks that nobody gets in without signing in and that a user with few rights is refused a `FLOW.CREATE`, and sets
 `FERRICSTORE_USERNAME`, `FERRICSTORE_PASSWORD`, `FERRICSTORE_CA_FILE`, and `FERRICSTORE_HTTP2=false` for the tests. Tests that need a connection of their own run only over the native
 transport.
 

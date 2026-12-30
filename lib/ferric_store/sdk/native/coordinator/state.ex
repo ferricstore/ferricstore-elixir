@@ -45,6 +45,7 @@ defmodule FerricStore.SDK.Native.Coordinator.State do
     :operation_supervisor,
     :event_fanout,
     :submission_admission,
+    :server_clock,
     limits: %{
       pending_requests: @default_max_pending_requests,
       batch_items: @default_max_batch_items,
@@ -92,6 +93,7 @@ defmodule FerricStore.SDK.Native.Coordinator.State do
       operation_supervisor: Keyword.fetch!(opts, :operation_supervisor),
       event_fanout: Keyword.fetch!(opts, :event_fanout),
       submission_admission: Keyword.fetch!(opts, :submission_admission),
+      server_clock: Keyword.get(opts, :server_clock),
       limits: %{
         pending_requests:
           ClientOptions.positive_integer(

@@ -51,6 +51,7 @@ defmodule FerricStore.Queue.WorkerJobs do
       supervisor: state.task_supervisor,
       lease_ms: state.lease_ms,
       shutdown: state.shutdown,
+      on_login_expiring: state.on_login_expiring,
       handle: &handle(state.handler, &1),
       settle: nil,
       exit: &{:fail, &1, "handler exit: #{inspect(&2)}"},

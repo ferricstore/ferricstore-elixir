@@ -20,12 +20,12 @@ mix deps.get
 
 ## Start `ferricstore2`
 
-This SDK requires the Rust **`ferricstore2`** workflow server (`~> 0.2.15`). Download the
+This SDK requires the Rust **`ferricstore2`** workflow server (`~> 0.2.17`). Download the
 program from the [releases](https://github.com/ferricstore/ferricstore2/releases) (Linux and
 macOS, x64 and arm64) and point `FERRICSTORE_BINARY` at it:
 
 ```bash
-VERSION=0.2.15 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+VERSION=0.2.17 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
 curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
 export FERRICSTORE_BINARY=$PWD/ferricstore2-v$VERSION-$PLATFORM/ferricstore2
 ```

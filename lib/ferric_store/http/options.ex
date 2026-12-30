@@ -1,8 +1,8 @@
 defmodule FerricStore.HTTP.Options do
   @moduledoc false
 
+  alias FerricStore.{ClientSession, OptionList, Timeout}
   alias FerricStore.HTTP.{HeaderOptions, PoolSupervisor}
-  alias FerricStore.{OptionList, Timeout}
 
   @default_timeout 30_000
   @default_request_bytes 1024 * 1024
@@ -31,7 +31,9 @@ defmodule FerricStore.HTTP.Options do
                 max_response_bytes: @default_response_bytes,
                 max_batch_items: @default_batch_items,
                 max_concurrent_requests: 1,
-                http2: false
+                http2: false,
+                username: nil,
+                server_clock: nil
               ]
 
   @type t :: %__MODULE__{
@@ -44,7 +46,9 @@ defmodule FerricStore.HTTP.Options do
           max_response_bytes: pos_integer(),
           max_batch_items: pos_integer(),
           max_concurrent_requests: pos_integer(),
-          http2: boolean()
+          http2: boolean(),
+          username: binary() | nil,
+          server_clock: ClientSession.clock() | nil
         }
 
   @spec new(binary(), keyword()) :: {:ok, t()} | {:error, term()}
@@ -74,7 +78,9 @@ defmodule FerricStore.HTTP.Options do
          max_response_bytes: max_response,
          max_batch_items: max_batch,
          max_concurrent_requests: max_concurrent,
-         http2: http2
+         http2: http2,
+         username: Keyword.get(opts, :username),
+         server_clock: ClientSession.new_clock()
        }}
     end
   end

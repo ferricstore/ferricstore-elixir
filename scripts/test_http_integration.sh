@@ -147,4 +147,5 @@ env FERRICSTORE_INTEGRATION=1 \
   "${MIX[@]}" test --include integration \
     test/ferric_store/client_integration_test.exs \
     test/ferric_store/worker_integration_test.exs \
-    test/ferric_store/release_integration_test.exs
+    test/ferric_store/release_integration_test.exs \
+    test/ferric_store/temporary_login_integration_test.exs

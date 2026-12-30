@@ -27,6 +27,7 @@ There is one client, and all modules take it. Start one for the application, and
 | legacy locks, rate limits, cache helpers (unsupported on `ferricstore2`) | `FerricStore.SDK.KV` | [Key-value stores](key-value.md) |
 | legacy Pub/Sub helpers (unsupported on `ferricstore2`) | `FerricStore.PubSub` | [Key-value stores](key-value.md#publish-and-subscribe) |
 | users and server capabilities | `FerricStore.SDK.Management` | [below](#administration) |
+| temporary logins (`issue`, `renew`, `revoke`, `list`) | `FerricStore`, `FerricStore.ACL.TemporaryLogins` | [Temporary logins](configuration.md#temporary-logins) |
 | cluster role (`cluster_role/3`, `cluster_promote/3`, `cluster_demote/3`) | `FerricStore.SDK.Admin` | [below](#administration) |
 | invocations of an Enterprise server | `FerricStore.SDK.Invocation` | [below](#invocations) |
 | a node inside your application | `FerricStore.Embedded` | [An embedded node](embedded.md) |

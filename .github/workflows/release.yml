@@ -47,7 +47,7 @@ jobs:
           --max-count-decode-reductions 1000
           --max-raw-validation-reductions 300
       - run: mix hex.build
-      - name: Native TCP integration against ferricstore2 v0.2.15
+      - name: Native TCP integration against ferricstore2 v0.2.17
         run: scripts/test_integration.sh
       - name: Embedded-node documentation examples
         run: |

@@ -38,6 +38,7 @@ defmodule FerricStore do
   [Web and serverless](web.md) shows a module that hands the pid out.
   """
 
+  alias FerricStore.ACL.TemporaryLogins
   alias FerricStore.Client
   alias FerricStore.Compatibility
   alias FerricStore.Result
@@ -288,7 +289,7 @@ defmodule FerricStore do
   ## Examples
 
       iex> FerricStore.minimum_server_version()
-      "0.2.15"
+      "0.2.17"
   """
   defdelegate minimum_server_version(), to: Compatibility
 
@@ -297,10 +298,84 @@ defmodule FerricStore do
 
   ## Examples
 
-      iex> Version.match?("0.2.15", FerricStore.server_version_requirement())
+      iex> Version.match?("0.2.17", FerricStore.server_version_requirement())
       true
   """
   defdelegate server_version_requirement(), to: Compatibility
+
+  @doc """
+  Issues a time-limited temporary login via `ACL ISSUE`.
+
+  Returns a `FerricStore.TemporaryLogin` struct (whose `:password` is redacted by
+  `Inspect` and `String.Chars`) or `{:error, %FerricStore.Error{}}`. See
+  `FerricStore.ACL.TemporaryLogins.issue/2` for all options.
+
+  ## Examples
+
+      login =
+        FerricStore.issue_temporary_login(client,
+          ttl_seconds: 300,
+          max_seconds: 3_600,
+          name: "mailer",
+          types: ["mail"],
+          rules: ["~acme:*", "+@worker"]
+        )
+
+      login.username
+  """
+  @spec issue_temporary_login(pid(), keyword()) ::
+          FerricStore.TemporaryLogin.t() | {:error, FerricStore.Error.t()}
+  def issue_temporary_login(client, opts),
+    do: client |> TemporaryLogins.issue(opts) |> Result.unwrap()
+
+  @doc """
+  Extends the expiration of a temporary login via `ACL RENEW`.
+
+  Returns a `FerricStore.TemporaryLoginRenewal` struct or `{:error, %FerricStore.Error{}}`.
+  See `FerricStore.ACL.TemporaryLogins.renew/4`.
+
+  ## Examples
+
+      renewal = FerricStore.renew_temporary_login(client, "mailer.abc", 600)
+      renewal.expires_at_ms
+  """
+  @spec renew_temporary_login(pid(), binary(), pos_integer(), keyword()) ::
+          FerricStore.TemporaryLoginRenewal.t() | {:error, FerricStore.Error.t()}
+  def renew_temporary_login(client, username, ttl_seconds, opts \\ []),
+    do: client |> TemporaryLogins.renew(username, ttl_seconds, opts) |> Result.unwrap()
+
+  @doc """
+  Revokes one or more temporary logins via `ACL REVOKE` and returns the revoked count.
+
+  Accepts a single username, a list of usernames, `:all`, or options such as
+  `[all: true, issued_by: "scaler"]`. See `FerricStore.ACL.TemporaryLogins.revoke/3`.
+
+  ## Examples
+
+      _count = FerricStore.revoke_temporary_logins(client, "mailer.abc")
+      _all = FerricStore.revoke_temporary_logins(client, all: true, issued_by: "scaler")
+  """
+  @spec revoke_temporary_logins(pid(), binary() | [binary()] | :all | keyword(), keyword()) ::
+          non_neg_integer() | {:error, FerricStore.Error.t()}
+  def revoke_temporary_logins(client, target_or_opts, opts \\ []),
+    do: client |> TemporaryLogins.revoke(target_or_opts, opts) |> Result.unwrap()
+
+  @doc """
+  Lists active temporary logins via `ACL ISSUED`.
+
+  Returns a list of `FerricStore.IssuedTemporaryLogin` structs or
+  `{:error, %FerricStore.Error{}}`. See `FerricStore.ACL.TemporaryLogins.list/2` for
+  `:all` and `:issued_by` options.
+
+  ## Examples
+
+      logins = FerricStore.list_temporary_logins(client, issued_by: "scaler")
+      Enum.map(logins, & &1.username)
+  """
+  @spec list_temporary_logins(pid(), keyword()) ::
+          [FerricStore.IssuedTemporaryLogin.t()] | {:error, FerricStore.Error.t()}
+  def list_temporary_logins(client, opts \\ []),
+    do: client |> TemporaryLogins.list(opts) |> Result.unwrap()
 
   @doc """
   Sends any server command by name, for those the SDK has no function for.

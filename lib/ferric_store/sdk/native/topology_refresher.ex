@@ -26,6 +26,7 @@ defmodule FerricStore.SDK.Native.TopologyRefresher do
     :username,
     :password,
     :client_name,
+    :server_clock,
     :endpoint_validator,
     :connection_strategy,
     :deadline,

@@ -26,6 +26,12 @@ defmodule FerricStore.SDK.Native.ClientEndpoint do
     :ok
   end
 
+  @spec put_session_metadata(:ets.tid(), binary() | nil, :atomics.atomics_ref()) :: :ok
+  def put_session_metadata(endpoint, username, server_clock) do
+    true = :ets.insert(endpoint, [{:username, username}, {:server_clock, server_clock}])
+    :ok
+  end
+
   @spec coordinator(pid()) :: {:ok, pid()} | {:error, client_error()}
   def coordinator(client) when is_pid(client) do
     with {:ok, endpoint} <- resolve(client),

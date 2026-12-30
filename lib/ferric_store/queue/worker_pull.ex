@@ -14,7 +14,16 @@ defmodule FerricStore.Queue.WorkerPull do
   # reported with the completions that did not go through.
 
   alias FerricStore.{Error, Queue}
-  alias FerricStore.Flow.{ClaimPreference, CompleteAndClaimFallback, WorkerClaim, WorkerLog}
+
+  alias FerricStore.Flow.{
+    ClaimPreference,
+    CompleteAndClaimFallback,
+    LoginKeeper,
+    LoginSchedule,
+    WorkerClaim,
+    WorkerLog
+  }
+
   alias FerricStore.Queue.WorkerJobs
 
   @spec compact_claims?(keyword()) :: boolean()
@@ -44,7 +53,7 @@ defmodule FerricStore.Queue.WorkerPull do
     end
   end
 
-  defp complete_and_claim(state, [], claim_opts), do: claim(state.queue, claim_opts)
+  defp complete_and_claim(state, [], claim_opts), do: claim(state, claim_opts)
 
   defp complete_and_claim(state, done, claim_opts) do
     if compact_claims?(claim_opts),
@@ -69,8 +78,9 @@ defmodule FerricStore.Queue.WorkerPull do
   defp fused_claim(state, {:error, error}, claim_opts) do
     # Asks for as many as may run.
     if WorkerClaim.limited?(error) do
-      claim(state.queue, claim_opts)
+      claim(state, claim_opts)
     else
+      if LoginSchedule.auth_error?(error), do: LoginKeeper.notify_auth_error(state.login_keeper)
       WorkerLog.claim_failed(error, state.queue.type)
       claimed({:error, error}, claim_opts)
     end
@@ -104,14 +114,19 @@ defmodule FerricStore.Queue.WorkerPull do
   defp complete_then_claim(state, done, claim_opts) do
     case WorkerJobs.complete(state, done) do
       {:error, _reason} -> {:error, done}
-      _completed -> claim(state.queue, claim_opts)
+      _completed -> claim(state, claim_opts)
     end
   end
 
-  defp claim(queue, claim_opts) do
-    claim_opts
-    |> WorkerClaim.run(queue.type, &Queue.claim(queue, &1))
-    |> claimed(claim_opts)
+  defp claim(state, claim_opts) do
+    case WorkerClaim.run(claim_opts, state.queue.type, &Queue.claim(state.queue, &1)) do
+      {:error, error} = err ->
+        if LoginSchedule.auth_error?(error), do: LoginKeeper.notify_auth_error(state.login_keeper)
+        claimed(err, claim_opts)
+
+      result ->
+        claimed(result, claim_opts)
+    end
   end
 
   defp claimed(jobs, _claim_opts) when is_list(jobs), do: {:ok, jobs, []}

@@ -74,6 +74,8 @@ defmodule FerricStore.HTTP.Client do
       :ets.insert(endpoint, [
         {:client, self()},
         {:config, config},
+        {:username, config.username},
+        {:server_clock, config.server_clock},
         {:submission_admission, admission.gate}
       ])
 

@@ -15,6 +15,7 @@ defmodule FerricStore.SDK.Native.TopologyRefreshConnection do
     with {:ok, topology, _events} <-
            SessionBootstrap.establish(conn,
              client_name: state.client_name,
+             server_clock: state.server_clock,
              username: state.username,
              password: state.password,
              topology_endpoint: endpoint,

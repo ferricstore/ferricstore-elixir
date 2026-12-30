@@ -21,6 +21,7 @@ defmodule FerricStore.SDK.Native.TopologyInitialization do
       username: state.username,
       password: state.password,
       client_name: state.client_name,
+      server_clock: state.server_clock,
       events:
         EventSubscriptions.management_events()
         |> EventSubscriptions.wire_payload(),

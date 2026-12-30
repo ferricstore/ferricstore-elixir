@@ -45,7 +45,7 @@ New here? Read the [quickstart](quickstart.md), then the [concepts](concepts.md)
 
 ## Server
 
-This SDK targets the Rust **`ferricstore2`** (`v0.2.15`) workflow server. It runs either standalone (native TCP and HTTP/1.1 with TLS) or inside your application via [An embedded node](embedded.md), and provides Flows: queues, workflows, queries, schedules, children, forks, governance limits, budgets, approvals, push subscriptions, and zero-attempt worker drain/release.
+This SDK targets the Rust **`ferricstore2`** (`v0.2.17`) workflow server. It runs either standalone (native TCP and HTTP/1.1 with TLS) or inside your application via [An embedded node](embedded.md), and provides Flows: queues, workflows, queries, schedules, children, forks, governance limits, budgets, approvals, push subscriptions, zero-attempt worker drain/release, and temporary logins with automatic worker self-renewal.
 
 ## For those who work on the SDK
 

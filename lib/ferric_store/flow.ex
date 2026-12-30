@@ -27,7 +27,7 @@ defmodule FerricStore.Flow do
   approvals, budgets and other commands that have no function here, use
   `FerricStore.SDK.Flow`.
 
-  Targets the Rust `ferricstore2` (`~> 0.2.15`) workflow server.
+  Targets the Rust `ferricstore2` (`~> 0.2.17`) workflow server.
 
   ## What comes back
 

@@ -31,6 +31,7 @@ defmodule FerricStore.SDK do
   The options of the connection are on the page of `FerricStore`.
   """
 
+  alias FerricStore.ACL.TemporaryLogins
   alias FerricStore.SDK.{Invocation, KV, Management, ManagementLegacyTelemetry}
   alias FerricStore.SDK.Native.{Client, ClientOptions, Topology}
 
@@ -40,7 +41,7 @@ defmodule FerricStore.SDK do
   ## Examples
 
       iex> FerricStore.SDK.minimum_server_version()
-      "0.2.15"
+      "0.2.17"
   """
   defdelegate minimum_server_version(), to: FerricStore.Compatibility
 
@@ -52,7 +53,7 @@ defmodule FerricStore.SDK do
   ## Examples
 
       iex> requirement = FerricStore.SDK.server_version_requirement()
-      iex> Version.match?("0.2.15", requirement)
+      iex> Version.match?("0.2.17", requirement)
       true
   """
   defdelegate server_version_requirement(), to: FerricStore.Compatibility
@@ -799,6 +800,62 @@ defmodule FerricStore.SDK do
       {:ok, _reply} = FerricStore.SDK.acl_save(client)
   """
   defdelegate acl_save(client, opts \\ []), to: Management, as: :save_acl
+
+  @doc """
+  Issues a time-limited temporary login via `ACL ISSUE`.
+
+  See `FerricStore.ACL.TemporaryLogins.issue/2`.
+
+  ## Examples
+
+      {:ok, login} =
+        FerricStore.SDK.issue_temporary_login(client,
+          ttl_seconds: 300,
+          max_seconds: 3_600,
+          rules: ["~acme:*", "+@worker"]
+        )
+
+      login.username
+  """
+  defdelegate issue_temporary_login(client, opts), to: TemporaryLogins, as: :issue
+
+  @doc """
+  Extends the expiration of a temporary login via `ACL RENEW`.
+
+  See `FerricStore.ACL.TemporaryLogins.renew/4`.
+
+  ## Examples
+
+      {:ok, renewal} = FerricStore.SDK.renew_temporary_login(client, "mailer.abc", 600)
+      renewal.expires_at_ms
+  """
+  defdelegate renew_temporary_login(client, username, ttl_seconds, opts \\ []),
+    to: TemporaryLogins,
+    as: :renew
+
+  @doc """
+  Revokes one or more temporary logins via `ACL REVOKE`.
+
+  See `FerricStore.ACL.TemporaryLogins.revoke/3`.
+
+  ## Examples
+
+      {:ok, _count} = FerricStore.SDK.revoke_temporary_logins(client, "mailer.abc")
+  """
+  defdelegate revoke_temporary_logins(client, target_or_opts, opts \\ []),
+    to: TemporaryLogins,
+    as: :revoke
+
+  @doc """
+  Lists active temporary logins via `ACL ISSUED`.
+
+  See `FerricStore.ACL.TemporaryLogins.list/2`.
+
+  ## Examples
+
+      {:ok, _logins} = FerricStore.SDK.list_temporary_logins(client)
+  """
+  defdelegate list_temporary_logins(client, opts \\ []), to: TemporaryLogins, as: :list
 
   @doc """
   Creates a namespace, or changes its settings if it exists.
