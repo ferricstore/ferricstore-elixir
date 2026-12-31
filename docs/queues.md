@@ -218,6 +218,29 @@ elsewhere. Nothing waits for ever: a job is not passed over for one that fell du
 still goes first. A server that does not know
 `:prefer_partitions` refuses the claim, and the worker stops with `{:claim_refused, error}`.
 
+On `ferricstore2` `v0.2.18` or newer, claims can also name `:prefer_states` (up to 16 unique
+states; `"running"` and `"any"` are refused; partition rank decides first when both are set,
+with `max(1, length(prefer_partitions)) * max(1, length(prefer_states)) <= 64`). To let the
+leader coordinate partition assignments across a fleet automatically, pass `:worker_pool`:
+
+```elixir
+renders = FerricStore.Queue.new(client, "render", lease_ms: 300_000)
+
+{:ok, _worker} =
+  FerricStore.Queue.Worker.start_link(
+    queue: renders,
+    handler: fn job -> MyApp.Models.run(job["payload"]) end,
+    claim_opts: [partition_key: :any, prefer_window_ms: 60_000],
+    worker_pool: [
+      pool: "render",
+      partition_keys: ["model:flux", "model:sdxl", "model:whisper"],
+      ttl_ms: 30_000
+    ]
+  )
+```
+
+For manual pool management, use `FerricStore.Flow.Workers`.
+
 ## A loop of your own
 
 `FerricStore.Queue.claim/2` and the functions next to it are what the worker is made of. Use

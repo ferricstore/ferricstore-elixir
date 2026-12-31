@@ -60,6 +60,7 @@ defmodule FerricStore.Flow.Options.QuerySchema do
     policy_set:
       {[],
        [
+         :archive,
          :replace,
          :expected_generation,
          :indexed_state_meta,

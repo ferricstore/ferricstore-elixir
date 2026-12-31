@@ -5,14 +5,26 @@ defmodule FerricStore.Flow.PolicyIndexValidator do
   alias FerricStore.Flow.{MaxActive, PolicyValidation}
 
   @max_releases 1_000_000
+  @archive_class_pattern ~r/\A[a-z0-9-]{1,32}\z/
 
   def validate(options) do
-    with :ok <- validate_max_active_ms(Map.fetch(options, "max_active_ms")),
+    with :ok <- validate_archive(Map.fetch(options, "archive")),
+         :ok <- validate_max_active_ms(Map.fetch(options, "max_active_ms")),
          :ok <- validate_max_releases(Map.fetch(options, "max_releases")),
          :ok <- validate_attributes(Map.fetch(options, "indexed_attributes")) do
       validate_state_meta(Map.fetch(options, "indexed_state_meta"))
     end
   end
+
+  defp validate_archive(entry) when entry in [:error, {:ok, nil}, {:ok, :none}], do: :ok
+
+  defp validate_archive({:ok, value}) when is_binary(value) and value != "none" do
+    if Regex.match?(@archive_class_pattern, value),
+      do: :ok,
+      else: PolicyValidation.error("archive")
+  end
+
+  defp validate_archive({:ok, _value}), do: PolicyValidation.error("archive")
 
   defp validate_max_active_ms(:error), do: :ok
 

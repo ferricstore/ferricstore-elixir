@@ -78,7 +78,7 @@ defmodule FerricStore.Queue.Worker do
   logged when the reason is a new one. A completion that fails is sent again at the next
   turn; one that the server refuses, since the job is not the worker's any more, is logged.
   The worker stops with `{:claim_refused, error}` when the server refuses
-  `:prefer_partitions`.
+  `:prefer_partitions` or `:prefer_states`.
 
   When a policy limits how many jobs may run, a claim for more than there are places is
   refused as a whole. The worker then asks for as many as may run, and for one.
@@ -89,16 +89,18 @@ defmodule FerricStore.Queue.Worker do
   `:handler`, `:target`, `:mode`, `:concurrency`, `:batch_size`, `:poll_interval`,
   `:claim_opts` and `:complete_opts` are the options of `start_link/1`. `:lease_ms` is the
   lease that it extends, `nil` for none, and `:shutdown` what it does when it is stopped.
-  `:subscription` and `:receiver_task` are the processes of push mode, `:task_supervisor`
+  `:subscription` and `:receiver_task` are the processes of push mode, `:push_preference`
+  tracks the active push subscription's preferred partitions and states, `:task_supervisor`
   runs the handlers, `:login_keeper` is the automatic temporary-login renewal process
-  (`nil` when none applies), `:on_login_expiring` is the optional callback invoked before
-  draining at login expiry, `:drained` is `true` after `drain/2`, and `:pending_complete`
-  are finished jobs that the server does not know about yet.
+  (`nil` when none applies), `:pool_keeper` is the optional worker-pool heartbeat keeper
+  handle (`nil` when `:worker_pool` is not configured), `:on_login_expiring` is the optional
+  callback invoked before draining at login expiry, `:drained` is `true` after `drain/2`,
+  and `:pending_complete` are finished jobs that the server does not know about yet.
   """
 
   use GenServer
 
-  alias FerricStore.Flow.{LeaseKeeper, LoginKeeper, PushSubscription}
+  alias FerricStore.Flow.{LeaseKeeper, LoginKeeper, PoolKeeper, PushSubscription}
   alias FerricStore.{LoginExpiringEvent, Queue}
   alias FerricStore.Queue.{WorkerBatch, WorkerDrain, WorkerJobs, WorkerPull, WorkerPush}
 
@@ -113,8 +115,10 @@ defmodule FerricStore.Queue.Worker do
     :mode,
     :subscription,
     :receiver_task,
+    :push_preference,
     :task_supervisor,
     :login_keeper,
+    :pool_keeper,
     :on_login_expiring,
     :concurrency,
     :batch_size,
@@ -141,8 +145,15 @@ defmodule FerricStore.Queue.Worker do
       `50` unless given.
     * `:claim_opts` - more options for each claim, as in `FerricStore.Queue.claim/2`: for
       example `:block_ms`, or `partition_key: :any` for jobs that have a partition.
-      `:prefer_partitions` may also be a function without arguments, which is asked before
-      each claim; such a worker pulls.
+      `:prefer_partitions` and `:prefer_states` may also be functions without arguments,
+      which are asked before each claim; without `:worker_pool`, such a worker pulls.
+    * `:worker_pool` - optional worker-pool heartbeat settings (requires `ferricstore2`
+      `v0.2.18` or newer; off by default): `[pool: name, partition_keys: keys, ttl_ms: ms, worker: name]`.
+      Cannot be combined with explicit `:prefer_partitions` in `:claim_opts`. The worker
+      sends an initial heartbeat on start (failing fast on older servers), renews every
+      `div(ttl_ms, 3)`, adopts assigned partitions sliced to `min(16, div(64, max(1, length(prefer_states))))`,
+      resubscribes push mode without dropping leased jobs, and sends `FLOW.WORKER_LEAVE`
+      after finishing or releasing held jobs on stop/drain.
     * `:complete_opts` - options for `FerricStore.Queue.complete_many/3`,
       `[return_ok_on_success: true]` unless given.
     * `:lease_renewal` - `false` lets the leases end `:lease_ms` after the claim, `true`
@@ -248,25 +259,38 @@ defmodule FerricStore.Queue.Worker do
          {:ok, concurrency} <- WorkerBatch.concurrency(opts),
          {:ok, drain_timeout} <- WorkerDrain.shutdown_timeout(opts),
          claim_opts = Keyword.get(opts, :claim_opts, []),
-         state = %__MODULE__{
-           queue: queue,
-           handler: handler,
-           on_login_expiring: on_login_expiring,
-           target: Keyword.get(opts, :target),
-           mode: Keyword.get(opts, :mode, :auto),
-           concurrency: concurrency,
-           batch_size: Keyword.get(opts, :batch_size, @default_batch_size),
-           poll_interval: Keyword.get(opts, :poll_interval, @default_poll_interval),
-           claim_opts: claim_opts,
-           complete_opts: Keyword.get(opts, :complete_opts, return_ok_on_success: true),
-           lease_ms: LeaseKeeper.lease_ms(opts, claim_opts, queue.lease_ms),
-           shutdown: WorkerDrain.shutdown_plan(drain_timeout)
-         },
-         {:ok, started} <-
+         {:ok, pool_keeper} <-
+           PoolKeeper.maybe_start_link(queue.client, self(), queue.worker, claim_opts, opts) do
+      state = %__MODULE__{
+        queue: queue,
+        handler: handler,
+        on_login_expiring: on_login_expiring,
+        target: Keyword.get(opts, :target),
+        mode: Keyword.get(opts, :mode, :auto),
+        concurrency: concurrency,
+        batch_size: Keyword.get(opts, :batch_size, @default_batch_size),
+        poll_interval: Keyword.get(opts, :poll_interval, @default_poll_interval),
+        claim_opts: claim_opts,
+        complete_opts: Keyword.get(opts, :complete_opts, return_ok_on_success: true),
+        lease_ms: LeaseKeeper.lease_ms(opts, claim_opts, queue.lease_ms),
+        pool_keeper: pool_keeper,
+        shutdown: WorkerDrain.shutdown_plan(drain_timeout)
+      }
+
+      start_runtime(state, opts)
+    end
+  end
+
+  defp start_runtime(state, opts) do
+    with {:ok, started} <-
            WorkerPush.start(state, Keyword.get(opts, :initial_credits, @default_initial_credits)),
          {:ok, supervisor} <- Task.Supervisor.start_link(),
-         {:ok, login_keeper} <- LoginKeeper.maybe_start_link(queue.client, self()) do
+         {:ok, login_keeper} <- LoginKeeper.maybe_start_link(state.queue.client, self()) do
       {:ok, %{started | task_supervisor: supervisor, login_keeper: login_keeper}}
+    else
+      {:error, _reason} = error ->
+        PoolKeeper.leave_and_stop(state.pool_keeper)
+        error
     end
   end
 
@@ -319,6 +343,9 @@ defmodule FerricStore.Queue.Worker do
     end
   end
 
+  def handle_info({:ferricstore_pool_assignment, _assigned}, state),
+    do: {:noreply, WorkerPush.maybe_resubscribe(state)}
+
   def handle_info({:push_closed, reason}, state),
     do: {:stop, {:push_closed, reason}, %{state | subscription: nil, receiver_task: nil}}
 
@@ -333,6 +360,7 @@ defmodule FerricStore.Queue.Worker do
       do: WorkerJobs.drain_idle(state, WorkerDrain.shutdown(state.shutdown, nil))
 
     if state.pending_complete != [], do: WorkerJobs.complete(state, state.pending_complete)
+    PoolKeeper.leave_and_stop(state.pool_keeper)
 
     :ok
   end
@@ -377,8 +405,17 @@ defmodule FerricStore.Queue.Worker do
   defp finish_drain(state, drain, completed) do
     drain = WorkerDrain.notify_login_expiring(drain, state.on_login_expiring)
     {drain, pending} = WorkerJobs.complete_drained(state, drain, completed)
+    PoolKeeper.leave_and_stop(state.pool_keeper)
     WorkerDrain.reply(drain)
-    %{state | subscription: nil, receiver_task: nil, drained: true, pending_complete: pending}
+
+    %{
+      state
+      | subscription: nil,
+        receiver_task: nil,
+        pool_keeper: nil,
+        drained: true,
+        pending_complete: pending
+    }
   end
 
   defp claim_lease_ms(state), do: Keyword.get(state.claim_opts, :lease_ms) || state.queue.lease_ms

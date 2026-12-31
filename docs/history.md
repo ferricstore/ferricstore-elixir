@@ -126,3 +126,24 @@ end
 
 A *group* is one experiment, an *arm* one of the ways that it tries. The copies go away after 7 days, or give them
 a `:ttl_ms`. `FerricStore.Flow.Fork` has the rest.
+
+## Archive finished Flows in S3
+
+On `ferricstore2` `v0.2.18` or newer started with an S3 archive (`FERRICSTORE_ARCHIVE_URL` and
+`FERRICSTORE_ARCHIVE_CLASSES`), set `:archive` on a type's policy to keep finished Flows in S3
+once their retention ends. `FerricStore.Flow.get/3` never falls back to S3; use
+`FerricStore.Flow.Archive` to inspect, stream, restore, or permanently erase archived Flows:
+
+```elixir
+alias FerricStore.Flow.Archive
+
+%FerricStore.Flow.PolicySnapshot{archive: "audit"} =
+  FerricStore.Flow.policy_set(client, "invoice", archive: "audit")
+
+{:ok, status} = Archive.status(client, objects: false)
+{:ok, archived} = Archive.get(client, "invoice-7", partition_key: "acme", history: 5)
+entries = client |> Archive.stream("invoice", partition_key: "acme") |> Enum.to_list()
+{:ok, restored} = Archive.restore(client, "invoice-7", partition_key: "acme")
+{:ok, erased} = Archive.erase(client, "invoice-7", partition_key: "acme")
+_summary = {status.configured, archived, length(entries), restored["state"], erased.flows}
+```

@@ -111,6 +111,7 @@ defmodule FerricStore.Flow do
   """
 
   alias FerricStore.Flow.{
+    Archive,
     BatchCommands,
     CompleteAndClaim,
     DurableStep,
@@ -120,8 +121,11 @@ defmodule FerricStore.Flow do
     PolicyCommands,
     PushSubscription,
     QueryCommands,
-    ValueCommands
+    ValueCommands,
+    Workers
   }
+
+  @typep err :: {:error, FerricStore.Error.t()}
 
   @doc """
   Starts a Flow: one piece of work that a worker will claim.
@@ -711,8 +715,9 @@ defmodule FerricStore.Flow do
 
   For claiming, as in `claim_due/3`: `:worker` (required), `:lease_ms`, `:limit`,
   `:state`, `:partition_key`, `:partition_keys`, `:priority`, `:block_ms`,
-  `:reclaim_expired`, `:reclaim_ratio`, `:prefer_partitions`, `:prefer_window_ms`,
-  `:include_state` and `:include_attributes`, which is `false` here unless given.
+  `:reclaim_expired`, `:reclaim_ratio`, `:prefer_partitions`, `:prefer_states`,
+  `:prefer_window_ms`, `:include_state` and `:include_attributes`, which is `false` here
+  unless given.
 
   And:
 
@@ -930,8 +935,12 @@ defmodule FerricStore.Flow do
       unless given.
     * `:prefer_partitions` - take from these first, best first, and from the others
       after: up to 16 names. For a GPU worker that has a model loaded.
+    * `:prefer_states` - take from these states first, best first, up to 16 unique names
+      (requires `ferricstore2` `v0.2.18` or newer; `"running"` and `"any"` are refused).
+      When combined with `:prefer_partitions`, partition rank decides first and
+      `max(1, length(prefer_partitions)) * max(1, length(prefer_states)) <= 64`.
     * `:prefer_window_ms` - how long a Flow may be passed over for a preferred one,
-      `60_000` unless given.
+      `60_000` unless given. Shared by `:prefer_partitions` and `:prefer_states`.
     * `:fork_group`, `:fork_arm` - only the copies of one arm of a fork; see
       `FerricStore.Flow.Fork`.
 
@@ -1319,6 +1328,9 @@ defmodule FerricStore.Flow do
       `:kind` (`:none`, `:fixed`, `:linear` or `:exponential`, which is the default),
       `:base_ms` (the first wait, `1_000`), `:max_ms` (the longest wait, `30_000`)
       and `:jitter_pct` (how much to vary each wait, `20` percent).
+    * `:archive` - archive class for finished Flows once retention ends, 1..32 `[a-z0-9-]`
+      bytes excluding `"none"` (requires `ferricstore2` `v0.2.18` or newer; type-level only).
+      Pass `nil` or `:none` to clear; omit to leave unchanged.
     * `:max_active_ms` - give up on a Flow this long after it was made, up to a
       year, or `:infinity`. No limit unless given.
     * `:max_releases` - how often a Flow may be released before a release counts as a
@@ -1724,4 +1736,112 @@ defmodule FerricStore.Flow do
       %{"state" => "queued", "type" => "payment"}
   """
   def policy_get_payload(type, opts \\ []), do: Payload.ok(PolicyCommand.get_payload(type, opts))
+
+  @doc """
+  Registers a worker in a pool and returns its assigned partitions (`FLOW.WORKER_HEARTBEAT`,
+  `ferricstore2` `v0.2.18`+). See `FerricStore.Flow.Workers.heartbeat/5` for options.
+
+  ## Examples
+
+      beat = FerricStore.Flow.worker_heartbeat(client, "render", "gpu-1", ["anime", "photo"])
+      beat.assigned_partitions
+  """
+  @spec worker_heartbeat(pid(), binary(), binary(), [binary()], keyword()) :: map() | err()
+  def worker_heartbeat(c, p, w, ks, o \\ []), do: Workers.heartbeat_value(c, p, w, ks, o)
+
+  @doc """
+  Removes a worker from a pool (`FLOW.WORKER_LEAVE`, `ferricstore2` `v0.2.18`+).
+  See `FerricStore.Flow.Workers.leave/4`.
+
+  ## Examples
+
+      "OK" = FerricStore.Flow.worker_leave(client, "render", "gpu-1")
+  """
+  @spec worker_leave(pid(), binary(), binary(), keyword()) :: binary() | err()
+  def worker_leave(c, p, w, o \\ []), do: Workers.leave_value(c, p, w, o)
+
+  @doc """
+  Lists live workers in a pool (`FLOW.WORKERS`, `ferricstore2` `v0.2.18`+).
+  See `FerricStore.Flow.Workers.list/3`.
+
+  ## Examples
+
+      pool = FerricStore.Flow.list_workers(client, "render")
+      pool.count
+  """
+  @spec list_workers(pid(), binary(), keyword()) :: map() | err()
+  def list_workers(c, p, o \\ []), do: Workers.list_value(c, p, o)
+
+  @doc """
+  Reads S3 archive status (`FLOW.ARCHIVE.STATUS`, `ferricstore2` `v0.2.18`+).
+  See `FerricStore.Flow.Archive.status/2`.
+
+  ## Examples
+
+      status = FerricStore.Flow.archive_status(client)
+      status.configured
+  """
+  @spec archive_status(pid(), keyword()) :: map() | err()
+  def archive_status(c, o \\ []), do: Archive.status_value(c, o)
+
+  @doc """
+  Reads one archived Flow (`FLOW.ARCHIVE.GET`, `ferricstore2` `v0.2.18`+). Returns `nil`
+  only when no pack holds the Flow; errors never become `nil`. See
+  `FerricStore.Flow.Archive.get/3`.
+
+  ## Examples
+
+      flow = FerricStore.Flow.archive_get(client, "invoice-7", partition_key: "acme")
+      flow["state"]
+  """
+  @spec archive_get(pid(), binary(), keyword()) :: map() | nil | err()
+  def archive_get(c, id, o \\ []), do: Archive.get_value(c, id, o)
+
+  @doc """
+  Lists one page of archived Flows (`FLOW.ARCHIVE.LIST`, `ferricstore2` `v0.2.18`+).
+  See `FerricStore.Flow.Archive.list/3`.
+
+  ## Examples
+
+      page = FerricStore.Flow.archive_list(client, "invoice", limit: 100)
+      _summary = {length(page.flows), page.cursor}
+  """
+  @spec archive_list(pid(), binary(), keyword()) :: map() | err()
+  def archive_list(c, type, o \\ []), do: Archive.list_value(c, type, o)
+
+  @doc """
+  Lazily streams archived Flows, paging until `cursor == nil` and deduplicating
+  `{partition_key, id, version}`. See `FerricStore.Flow.Archive.stream/3`.
+
+  ## Examples
+
+      entries = client |> FerricStore.Flow.archive_stream("invoice") |> Enum.take(10)
+      _count = length(entries)
+  """
+  @spec archive_stream(pid(), binary(), keyword()) :: Enumerable.t()
+  def archive_stream(c, type, o \\ []), do: Archive.stream(c, type, o)
+
+  @doc """
+  Restores an archived Flow back onto the node (`FLOW.ARCHIVE.RESTORE`, `ferricstore2`
+  `v0.2.18`+). See `FerricStore.Flow.Archive.restore/3`.
+
+  ## Examples
+
+      restored = FerricStore.Flow.archive_restore(client, "invoice-7", partition_key: "acme")
+      restored["state"]
+  """
+  @spec archive_restore(pid(), binary(), keyword()) :: map() | err()
+  def archive_restore(c, id, o \\ []), do: Archive.restore_value(c, id, o)
+
+  @doc """
+  Permanently erases a Flow from every archive pack (`FLOW.ARCHIVE.ERASE`, `ferricstore2`
+  `v0.2.18`+, default timeout `60_000` ms). See `FerricStore.Flow.Archive.erase/3`.
+
+  ## Examples
+
+      erased = FerricStore.Flow.archive_erase(client, "invoice-7", partition_key: "acme")
+      erased.flows
+  """
+  @spec archive_erase(pid(), binary(), keyword()) :: map() | err()
+  def archive_erase(c, id, o \\ []), do: Archive.erase_value(c, id, o)
 end

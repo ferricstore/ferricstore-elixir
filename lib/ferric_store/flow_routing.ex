@@ -78,6 +78,7 @@ defmodule FerricStore.FlowRouting do
   defp payload_route_kind(command) do
     cond do
       CommandSpec.flow_property?(command, :schedule) -> :control
+      CommandSpec.flow_property?(command, :worker_pool) -> :control
       CommandSpec.flow_property?(command, :approval) -> :approval
       CommandSpec.flow_property?(command, :governance) -> :governance
       CommandSpec.flow_property?(command, :claim) -> :claim

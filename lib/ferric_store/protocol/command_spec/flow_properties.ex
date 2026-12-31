@@ -4,6 +4,8 @@ defmodule FerricStore.Protocol.CommandSpec.FlowProperties do
   @property_operations %{
     type_scoped: [
       :flow_approval_list,
+      :flow_archive_list,
+      :flow_archive_status,
       :flow_attribute_values,
       :flow_attributes,
       :flow_budget_list,
@@ -16,6 +18,11 @@ defmodule FerricStore.Protocol.CommandSpec.FlowProperties do
       :flow_schedule_fire_due,
       :flow_schedule_list,
       :flow_stats
+    ],
+    worker_pool: [
+      :flow_worker_heartbeat,
+      :flow_worker_leave,
+      :flow_workers
     ],
     schedule: [
       :flow_schedule_create,
@@ -57,6 +64,9 @@ defmodule FerricStore.Protocol.CommandSpec.FlowProperties do
     ],
     claim: [:flow_claim_due, :flow_reclaim],
     state_id: [
+      :flow_archive_erase,
+      :flow_archive_get,
+      :flow_archive_restore,
       :flow_cancel,
       :flow_complete,
       :flow_create,

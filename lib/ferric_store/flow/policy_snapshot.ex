@@ -17,11 +17,11 @@ defmodule FerricStore.Flow.PolicySnapshot do
   @max_generation PolicyUpdateValidator.max_generation()
 
   @known_fields ~w(
-    type generation state version mode max_active_ms max_releases retry retention
+    type generation state version mode archive max_active_ms max_releases retry retention
     indexed_attributes indexed_state_meta governance states
   )
   @known_atom_fields ~w(
-    type generation state version mode max_active_ms max_releases retry retention
+    type generation state version mode archive max_active_ms max_releases retry retention
     indexed_attributes indexed_state_meta governance states
   )a
 
@@ -32,6 +32,7 @@ defmodule FerricStore.Flow.PolicySnapshot do
     :state,
     :version,
     :mode,
+    :archive,
     :max_active_ms,
     :max_releases,
     :retry,
@@ -61,6 +62,8 @@ defmodule FerricStore.Flow.PolicySnapshot do
     * `:generation` - how many times it was set; `0` when nobody did.
     * `:state` - the state that you asked for, or `nil` for the whole policy.
     * `:mode` - with a `:state`: `:parallel` or `:fifo`, else `nil`.
+    * `:archive` - the S3 archive class configured for this type (requires `ferricstore2`
+      `v0.2.18` or newer), or `nil` when finished Flows are not archived.
     * `:retry` - `"max_retries"`, `"backoff"` and `"exhausted_to"`; see
       `FerricStore.Flow.policy_set/3`.
     * `:retention` - `"ttl_ms"`, how long a Flow is kept after it ends, and
@@ -84,6 +87,7 @@ defmodule FerricStore.Flow.PolicySnapshot do
           state: binary() | nil,
           version: term(),
           mode: state_mode(),
+          archive: binary() | nil,
           max_active_ms: pos_integer() | :infinity | nil,
           max_releases: non_neg_integer() | nil,
           retry: map() | nil,
@@ -110,6 +114,7 @@ defmodule FerricStore.Flow.PolicySnapshot do
          state: state,
          version: Types.get(value, "version"),
          mode: mode,
+         archive: Types.get(value, "archive"),
          max_active_ms: normalize_infinity(Types.get(value, "max_active_ms")),
          max_releases: Types.get(value, "max_releases"),
          retry: Types.get(value, "retry"),

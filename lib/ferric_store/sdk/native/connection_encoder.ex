@@ -11,6 +11,7 @@ defmodule FerricStore.SDK.Native.ConnectionEncoder do
     :data,
     compact_response_codecs: %{},
     claim_preference: false,
+    capabilities: %{},
     compact_pubsub_publish: false,
     compact_stream_xadd: false
   ]
@@ -20,6 +21,7 @@ defmodule FerricStore.SDK.Native.ConnectionEncoder do
           data: pid(),
           compact_response_codecs: %{optional(non_neg_integer()) => binary()},
           claim_preference: boolean(),
+          capabilities: %{optional(atom()) => boolean()},
           compact_pubsub_publish: boolean(),
           compact_stream_xadd: boolean()
         }
@@ -57,6 +59,7 @@ defmodule FerricStore.SDK.Native.ConnectionEncoder do
       max_request_bytes: state.max_request_bytes,
       compact_response_codec: Map.get(state.encoder.compact_response_codecs, opcode),
       claim_preference: state.encoder.claim_preference,
+      capabilities: state.encoder.capabilities,
       transport: state.transport,
       socket: state.socket
     }
@@ -79,6 +82,10 @@ defmodule FerricStore.SDK.Native.ConnectionEncoder do
   @spec put_claim_preference(t(), boolean()) :: t()
   def put_claim_preference(%__MODULE__{} = encoder, enabled) when is_boolean(enabled),
     do: %{encoder | claim_preference: enabled}
+
+  @spec put_capabilities(t(), map()) :: t()
+  def put_capabilities(%__MODULE__{} = encoder, capabilities) when is_map(capabilities),
+    do: %{encoder | capabilities: capabilities}
 
   @spec put_stream_xadd_mode(t(), boolean()) :: t()
   def put_stream_xadd_mode(%__MODULE__{} = encoder, enabled) when is_boolean(enabled),

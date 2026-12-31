@@ -75,7 +75,15 @@ defmodule FerricStore.SDK.FlowCommands do
       fork_get: :flow_fork_get,
       fork_cancel: :flow_fork_cancel,
       release: :flow_release,
-      release_many: :flow_release_many
+      release_many: :flow_release_many,
+      worker_heartbeat: :flow_worker_heartbeat,
+      worker_leave: :flow_worker_leave,
+      workers: :flow_workers,
+      archive_status: :flow_archive_status,
+      archive_get: :flow_archive_get,
+      archive_list: :flow_archive_list,
+      archive_restore: :flow_archive_restore,
+      archive_erase: :flow_archive_erase
     ]
   end
 end

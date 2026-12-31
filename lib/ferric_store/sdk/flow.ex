@@ -38,6 +38,10 @@ defmodule FerricStore.SDK.Flow do
     * Leases: `extend_lease/3` for long work, `start_and_claim/3`, `reclaim/3`.
     * Counting: `info/3`, `stats/3`, `attributes/3`, `attribute_values/3`.
     * Going back: `rewind/3`, `fork/3`.
+    * Worker pools (`ferricstore2` `v0.2.18`+): `worker_heartbeat/3`, `worker_leave/3`,
+      `workers/3`.
+    * S3 archive (`ferricstore2` `v0.2.18`+): `archive_status/3`, `archive_get/3`,
+      `archive_list/3`, `archive_restore/3`, `archive_erase/3`.
 
   ## Arguments and answers
 
@@ -114,8 +118,10 @@ defmodule FerricStore.SDK.Flow do
     the fields as a map.
 
     Takes `:type` and `:worker`, both required, and `:state`, `:states`, `:partition_key`
-    (`"any"` for all of them), `:partition_keys`, `:priority`, `:limit`, `:lease_ms`,
-    `:block_ms`, `:payload`, `:values` and the others of `FerricStore.Flow.claim_due/3`.
+    (`"any"` for all of them), `:partition_keys`, `:priority`, `:prefer_partitions`,
+    `:prefer_states` (`ferricstore2` `v0.2.18`+), `:prefer_window_ms`, `:limit`,
+    `:lease_ms`, `:block_ms`, `:payload`, `:values` and the others of
+    `FerricStore.Flow.claim_due/3`.
 
     `:return` picks the form of each job: `"records"`, the default, is the whole Flow with its
     payload. `"jobs"` is a small map. `"jobs_compact"` is the list
@@ -471,7 +477,7 @@ defmodule FerricStore.SDK.Flow do
 
     `claim_due/3` takes those too, so most systems never need this. It is for a worker of its
     own that looks after what crashed workers left, for example to log it. Fields and answer
-    are those of `claim_due/3`.
+    are those of `claim_due/3`, except `:prefer_states`, which `FLOW.RECLAIM` does not accept.
 
     ## Examples
 
@@ -1414,11 +1420,123 @@ defmodule FerricStore.SDK.Flow do
 
         {:ok, _answers} =
           FerricStore.SDK.Flow.release_many(client, %{items: items, reason: "shutting down"})
+    """,
+    worker_heartbeat: """
+    Registers a live worker in a pool and returns its assigned partitions (`FLOW.WORKER_HEARTBEAT`,
+    `ferricstore2` `v0.2.18`+). `FerricStore.Flow.Workers.heartbeat/5` is the typed wrapper.
+
+    Takes `:pool`, `:worker`, and `:partition_keys` (1..1,024 names), plus optional `:ttl_ms`
+    (`1_000..600_000`). Leader-routed.
+
+    ## Examples
+
+        {:ok, beat} =
+          FerricStore.SDK.Flow.worker_heartbeat(client, %{
+            pool: "render",
+            worker: "gpu-1",
+            partition_keys: ["anime", "photo"],
+            ttl_ms: 30_000
+          })
+
+        beat["assigned_partitions"]
+    """,
+    worker_leave: """
+    Removes a worker from a pool immediately (`FLOW.WORKER_LEAVE`, `ferricstore2` `v0.2.18`+).
+    `FerricStore.Flow.Workers.leave/4` is the typed wrapper.
+
+    Takes `:pool` and `:worker`. Leader-routed. Returns `{:ok, "OK"}`.
+
+    ## Examples
+
+        {:ok, "OK"} =
+          FerricStore.SDK.Flow.worker_leave(client, %{pool: "render", worker: "gpu-1"})
+    """,
+    workers: """
+    Lists live workers in a pool (`FLOW.WORKERS`, `ferricstore2` `v0.2.18`+).
+    `FerricStore.Flow.Workers.list/3` is the typed wrapper.
+
+    Takes `:pool` and optional `:limit` (`1..1_000`). Leader-routed.
+
+    ## Examples
+
+        {:ok, pool} = FerricStore.SDK.Flow.workers(client, %{pool: "render", limit: 50})
+        pool["count"]
+    """,
+    archive_status: """
+    Reads S3 archive totals, waiting backlog, and last error (`FLOW.ARCHIVE.STATUS`,
+    `ferricstore2` `v0.2.18`+). `FerricStore.Flow.Archive.status/2` is the typed wrapper.
+
+    Takes optional `:objects` (`true`/`false`). Leader-routed.
+
+    ## Examples
+
+        {:ok, status} = FerricStore.SDK.Flow.archive_status(client, %{objects: false})
+        status["configured"]
+    """,
+    archive_get: """
+    Reads one archived Flow from S3 (`FLOW.ARCHIVE.GET`, `ferricstore2` `v0.2.18`+).
+    `FerricStore.Flow.Archive.get/3` is the typed wrapper.
+
+    Takes `:id` (required), `:partition_key`, `:from_ms`, `:to_ms`, `:history` (`0..10_000`),
+    and `:max_bytes`. Returns `{:ok, nil}` only when no pack holds the Flow.
+
+    ## Examples
+
+        {:ok, flow} =
+          FerricStore.SDK.Flow.archive_get(client, %{id: "invoice-7", partition_key: "acme"})
+
+        flow["state"]
+    """,
+    archive_list: """
+    Lists archived Flows of a type from pack indexes (`FLOW.ARCHIVE.LIST`, `ferricstore2`
+    `v0.2.18`+). `FerricStore.Flow.Archive.list/3` and `stream/3` are the typed wrappers.
+
+    Takes `:type` (required), `:partition_key`, `:state`, `:from_ms`, `:to_ms`, `:limit`
+    (`1..1_000`), and `:cursor`.
+
+    ## Examples
+
+        {:ok, page} =
+          FerricStore.SDK.Flow.archive_list(client, %{type: "invoice", limit: 100})
+
+        _summary = {length(page["flows"]), page["cursor"]}
+    """,
+    archive_restore: """
+    Restores one archived Flow back onto the node (`FLOW.ARCHIVE.RESTORE`, `ferricstore2`
+    `v0.2.18`+). `FerricStore.Flow.Archive.restore/3` is the typed wrapper.
+
+    Takes `:id` (required), `:partition_key`, `:from_ms`, `:to_ms`, and `:retention_ttl_ms`.
+    Leader-routed.
+
+    ## Examples
+
+        {:ok, flow} =
+          FerricStore.SDK.Flow.archive_restore(client, %{
+            id: "invoice-7",
+            partition_key: "acme",
+            retention_ttl_ms: 86_400_000
+          })
+
+        flow["state"]
+    """,
+    archive_erase: """
+    Permanently erases a Flow from every archive pack (`FLOW.ARCHIVE.ERASE`, `ferricstore2`
+    `v0.2.18`+). `FerricStore.Flow.Archive.erase/3` is the typed wrapper.
+
+    Takes `:id` (required), `:partition_key`, `:from_ms`, and `:to_ms`. Defaults `:timeout`
+    to `60_000` ms. Leader-routed.
+
+    ## Examples
+
+        {:ok, erased} =
+          FerricStore.SDK.Flow.archive_erase(client, %{id: "invoice-7", partition_key: "acme"})
+
+        erased["flows"]
     """
   }
 
   for {function, opcode_name} <- @flow_commands,
-      function not in [:policy_set, :policy_get, :query] do
+      function not in [:policy_set, :policy_get, :query, :reclaim, :archive_erase] do
     if function == :step_continue,
       do: @deprecated("Use FerricStore.Flow.advance/3 or FerricStore.Flow.step/3")
 
@@ -1426,6 +1544,23 @@ defmodule FerricStore.SDK.Flow do
     def unquote(function)(client, payload \\ %{}, opts \\ []) do
       request(client, unquote(opcode_name), payload, opts)
     end
+  end
+
+  @doc Map.fetch!(@command_docs, :reclaim)
+  @spec reclaim(pid(), map(), keyword()) :: {:ok, term()} | {:error, term()}
+  def reclaim(client, payload \\ %{}, opts \\ []) do
+    if is_map(payload) and
+         (Map.has_key?(payload, :prefer_states) or Map.has_key?(payload, "prefer_states")) do
+      {:error, {:invalid_flow_option, :reclaim, :prefer_states, :not_supported_for_reclaim}}
+    else
+      request(client, :flow_reclaim, payload, opts)
+    end
+  end
+
+  @doc Map.fetch!(@command_docs, :archive_erase)
+  @spec archive_erase(pid(), map(), keyword()) :: {:ok, term()} | {:error, term()}
+  def archive_erase(client, payload \\ %{}, opts \\ []) do
+    request(client, :flow_archive_erase, payload, Keyword.put_new(opts, :timeout, 60_000))
   end
 
   @doc """

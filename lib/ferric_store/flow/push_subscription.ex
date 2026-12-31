@@ -42,9 +42,11 @@ defmodule FerricStore.Flow.PushSubscription do
   ## Fields
 
   The struct is the state of the process, and is only of use in a debugger: `:conn` and
-  `:conn_ref` are its connection, `:subscription_id` and `:codec` its options, `:queue` the
-  jobs that nobody received yet, `:waiters` the callers of `recv/2`, `:closed` and
-  `:terminal_error` whether and why it ended.
+  `:conn_ref` are its connection, `:subscription_id`, `:type`, `:initial_credits`,
+  `:max_batch`, and `:codec` its options, `:draining_sub_ids` and `:draining_credit_skip`
+  track superseded subscriptions during resubscription so in-flight jobs are never
+  dropped, `:queue` the jobs that nobody received yet, `:waiters` the callers of `recv/2`,
+  `:closed` and `:terminal_error` whether and why it ended.
   """
 
   use GenServer
@@ -61,7 +63,12 @@ defmodule FerricStore.Flow.PushSubscription do
     :conn,
     :conn_ref,
     :subscription_id,
+    :type,
+    :initial_credits,
+    :max_batch,
     :codec,
+    draining_sub_ids: MapSet.new(),
+    draining_credit_skip: 0,
     queue: :queue.new(),
     waiters: [],
     closed: false,
@@ -85,8 +92,8 @@ defmodule FerricStore.Flow.PushSubscription do
     * `:lease_ms` - how long you hold a job, `30_000` unless given. It starts when the
       server sends the job, so count the time that it waits here too.
     * `:state`, `:partition_key`, `:partition_keys`, `:priority`, `:reclaim_expired`,
-      `:reclaim_ratio`, `:prefer_partitions`, `:prefer_window_ms` - which Flows, as in
-      `FerricStore.Flow.claim_due/3`.
+      `:reclaim_ratio`, `:prefer_partitions`, `:prefer_states`, `:prefer_window_ms` -
+      which Flows, as in `FerricStore.Flow.claim_due/3`.
     * `:include_state` - `true` adds `"run_state"` to each job.
     * `:include_attributes` - `true` adds `"attributes"`.
     * `:codec` - for the attributes and values of the jobs, `FerricStore.Codec.Raw` unless
@@ -164,6 +171,37 @@ defmodule FerricStore.Flow.PushSubscription do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
     call_timeout = PushOptions.call_timeout(timeout)
     GenServer.call(subscription, {:grant_credits, credits, no_reply, timeout}, call_timeout)
+  catch
+    :exit, _reason -> {:error, :closed}
+  end
+
+  @doc """
+  Replaces the active subscription with new claim options (for example updated
+  `:prefer_partitions` or `:prefer_states`), subscribing the replacement **first** and
+  unsubscribing the previous subscription **second**.
+
+  Flows already pushed on the previous subscription stay leased and continue to be
+  delivered via `recv/2` so nothing is dropped.
+
+  ## Examples
+
+      :ok =
+        FerricStore.Flow.PushSubscription.resubscribe(subscription,
+          worker: "w1",
+          partition_key: :any,
+          prefer_partitions: ["model-b"]
+        )
+  """
+  @spec resubscribe(pid(), keyword(), keyword()) :: :ok | {:error, term()}
+  def resubscribe(subscription, claim_opts, opts \\ [])
+      when is_pid(subscription) and is_list(claim_opts) and is_list(opts) do
+    timeout = Keyword.get(opts, :timeout, @default_timeout)
+
+    GenServer.call(
+      subscription,
+      {:resubscribe, claim_opts, timeout},
+      PushOptions.call_timeout(timeout)
+    )
   catch
     :exit, _reason -> {:error, :closed}
   end
@@ -247,6 +285,9 @@ defmodule FerricStore.Flow.PushSubscription do
              conn: conn,
              conn_ref: Process.monitor(conn),
              subscription_id: sub_id,
+             type: type,
+             initial_credits: credits,
+             max_batch: max_batch,
              codec: Keyword.get(opts, :codec, Raw)
            }}
 
@@ -290,12 +331,14 @@ defmodule FerricStore.Flow.PushSubscription do
       ),
       do: {:reply, {:error, state.terminal_error || :closed}, state}
 
-  def handle_call({:grant_credits, credits, no_reply, timeout}, _from, state) do
-    reply =
-      PushConnection.grant_credits(state.conn, state.subscription_id, credits, no_reply, timeout)
+  def handle_call({:grant_credits, credits, no_reply, timeout}, _from, state),
+    do: PushDelivery.grant_credits(state, credits, no_reply, timeout)
 
-    {:reply, reply, state}
-  end
+  def handle_call({:resubscribe, _claim_opts, _timeout}, _from, %{closed: true} = state),
+    do: {:reply, {:error, state.terminal_error || :closed}, state}
+
+  def handle_call({:resubscribe, claim_opts, timeout}, _from, state),
+    do: PushDelivery.resubscribe(state, claim_opts, timeout)
 
   def handle_call({:close, timeout}, _from, state),
     do: {:stop, :normal, :ok, shutdown_connection(state, timeout)}
@@ -308,13 +351,9 @@ defmodule FerricStore.Flow.PushSubscription do
   @impl true
   def handle_info(
         {:ferricstore_server_frame, conn, @push_batch_opcode, {:jobs, sub_id, rows}},
-        %{conn: conn, subscription_id: sub_id} = state
-      ) do
-    case PushOptions.decode_rows(rows, state.codec) do
-      {:error, error} -> {:noreply, PushDelivery.fail(state, error)}
-      jobs when is_list(jobs) -> {:noreply, PushDelivery.deliver(state, jobs)}
-    end
-  end
+        %{conn: conn} = state
+      ),
+      do: {:noreply, PushDelivery.deliver_frame(state, sub_id, rows)}
 
   def handle_info(
         {:ferricstore_server_frame, conn, @push_batch_opcode,
@@ -322,6 +361,14 @@ defmodule FerricStore.Flow.PushSubscription do
         %{conn: conn, subscription_id: sub_id} = state
       ) do
     {:noreply, PushDelivery.fail(state, PushOptions.termination_error(status, message))}
+  end
+
+  def handle_info(
+        {:ferricstore_server_frame, conn, @push_batch_opcode,
+         {:terminated, sub_id, _status, _message}},
+        %{conn: conn} = state
+      ) do
+    {:noreply, %{state | draining_sub_ids: MapSet.delete(state.draining_sub_ids, sub_id)}}
   end
 
   def handle_info({:recv_timeout, token}, state),
