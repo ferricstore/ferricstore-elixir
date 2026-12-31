@@ -30,7 +30,7 @@ paid for twice, and for work that waits for a person or a timer without holding 
 ```elixir
 def deps do
   [
-    {:ferricstore_sdk, "~> 0.23.0"}
+    {:ferricstore_sdk, "~> 0.24.0"}
   ]
 end
 ```
@@ -106,7 +106,7 @@ All guides are in the [index](docs/index.md).
 
 ## Versions
 
-SDK `0.23.0` requires `ferricstore2` `~> 0.2.17`, and is tested against `ferricstore2` `v0.2.17` over both native TCP and authenticated TLS HTTP/1.1.
+SDK `0.24.0` requires `ferricstore2` `~> 0.2.17`, and is tested against `ferricstore2` `v0.2.17` over both native TCP and authenticated TLS HTTP/1.1.
 
 The SDK is a public beta: functions may change before `1.0`. The [changelog](CHANGELOG.md) lists what does.
 

@@ -7,14 +7,13 @@ defmodule FerricStore.Workflow.Outcome do
   import Kernel, except: [apply: 3]
 
   alias FerricStore.{FailureFormatter, Types, Workflow}
-  alias FerricStore.Flow.{CodecError, WorkerLog}
+  alias FerricStore.Flow.{CodecError, WorkerBackpressure, WorkerLog}
 
   @tokens [:lease_token, :fencing_token, :partition_key]
 
   @spec apply(Workflow.t(), map(), term()) :: term()
   def apply(workflow, job, outcome) do
-    workflow
-    |> settle(job, outcome)
+    WorkerBackpressure.retry(fn -> settle(workflow, job, outcome) end)
     |> recover_unstorable(workflow, job, outcome)
     |> WorkerLog.settled(Types.get(job, :id))
   end
@@ -30,15 +29,15 @@ defmodule FerricStore.Workflow.Outcome do
   end
 
   defp settle_storable(workflow, job, {:retry, opts} = retry, unstorable) do
-    next = settle(workflow, job, retry)
+    next = WorkerBackpressure.retry(fn -> settle(workflow, job, retry) end)
 
     if CodecError.unstorable(next),
-      do: settle(workflow, job, failure(unstorable, opts)),
+      do: WorkerBackpressure.retry(fn -> settle(workflow, job, failure(unstorable, opts)) end),
       else: next
   end
 
   defp settle_storable(workflow, job, fallback, _unstorable),
-    do: settle(workflow, job, fallback)
+    do: WorkerBackpressure.retry(fn -> settle(workflow, job, fallback) end)
 
   # A handler that asks for another try gets it, whatever its reason looks like.
   defp storable({:retry, opts}, unstorable) do
