@@ -163,7 +163,10 @@ defmodule FerricStore.Workflow.Worker do
       partition; a worker of more looks each `:poll_interval`.
     * `:worker_pool` - optional worker-pool heartbeat settings (requires `ferricstore2`
       `v0.2.18` or newer; off by default): `[pool: name, partition_keys: keys, ttl_ms: ms, worker: name]`.
-      Cannot be combined with explicit `:prefer_partitions` in `:claim_opts`.
+      Omit `:worker` to generate a unique per-process pool member name (appending
+      cryptographically random hex bytes) so separate BEAM VMs never collide; set `:worker`
+      explicitly only when you want a fixed pool member name. Cannot be combined with
+      explicit `:prefer_partitions` in `:claim_opts`.
     * `:lease_renewal` - `false` lets the leases end `:lease_ms` after the claim, `true`
       unless given. See [The lease of a Flow](#module-the-lease-of-a-flow).
     * `:drain_timeout` - how long running handlers may go on when the worker is stopped by

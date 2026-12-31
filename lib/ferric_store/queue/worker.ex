@@ -149,11 +149,16 @@ defmodule FerricStore.Queue.Worker do
       which are asked before each claim; without `:worker_pool`, such a worker pulls.
     * `:worker_pool` - optional worker-pool heartbeat settings (requires `ferricstore2`
       `v0.2.18` or newer; off by default): `[pool: name, partition_keys: keys, ttl_ms: ms, worker: name]`.
-      Cannot be combined with explicit `:prefer_partitions` in `:claim_opts`. The worker
-      sends an initial heartbeat on start (failing fast on older servers), renews every
-      `div(ttl_ms, 3)`, adopts assigned partitions sliced to `min(16, div(64, max(1, length(prefer_states))))`,
-      resubscribes push mode without dropping leased jobs, and sends `FLOW.WORKER_LEAVE`
-      after finishing or releasing held jobs on stop/drain.
+      Omit `:worker` to generate a unique per-process pool member name (appending
+      cryptographically random hex bytes) so separate BEAM VMs never collide; set `:worker`
+      explicitly only when you want a fixed pool member name. Cannot be combined with
+      explicit `:prefer_partitions` in `:claim_opts`. The worker sends an initial heartbeat
+      on start (failing fast on older servers), renews every `div(ttl_ms, 3)`, adopts
+      assigned partitions sliced to `min(16, div(64, max(1, length(prefer_states))))`,
+      resubscribes push mode with `0` initial credits on the replacement while draining the
+      previous subscription's remaining credits (up to that many Flows may still arrive under
+      the previous preference, without overfilling or leaking leased Flows), and sends
+      `FLOW.WORKER_LEAVE` after finishing or releasing held jobs on stop/drain.
     * `:complete_opts` - options for `FerricStore.Queue.complete_many/3`,
       `[return_ok_on_success: true]` unless given.
     * `:lease_renewal` - `false` lets the leases end `:lease_ms` after the claim, `true`

@@ -11,15 +11,12 @@ defmodule FerricStore.Flow.PushConnection do
   @spec open(binary() | keyword() | map(), pid(), keyword()) ::
           {:ok, pid(), map()} | {:error, term()}
   def open(target, owner, opts) when is_pid(owner) and is_list(opts) do
-    timeout = Keyword.get(opts, :timeout, @default_timeout)
-    deadline = DeadlineBudget.new(timeout)
+    deadline = DeadlineBudget.new(Keyword.get(opts, :timeout, @default_timeout))
 
     with {:ok, endpoint, bootstrap_opts} <- resolve_target(target, owner, opts),
          {:ok, conn} <- Connection.start(endpoint),
          :ok <- bootstrap(conn, bootstrap_opts, deadline) do
       {:ok, conn, endpoint}
-    else
-      {:error, _reason} = error -> error
     end
   end
 
@@ -69,35 +66,64 @@ defmodule FerricStore.Flow.PushConnection do
 
   @spec unsubscribe(pid(), pos_integer(), timeout()) :: :ok
   def unsubscribe(conn, subscription_id, timeout) do
-    case FlowPushCodec.unsubscribe_payload(subscription_id) do
-      {:ok, body} ->
-        _ =
-          Connection.request(
-            conn,
-            FlowPushCodec.unsubscribe_opcode(),
-            Protocol.custom_payload(body),
-            1,
-            timeout
-          )
-
-        :ok
-
-      :error ->
-        :ok
+    with {:ok, body} <- FlowPushCodec.unsubscribe_payload(subscription_id) do
+      _ =
+        Connection.request(
+          conn,
+          FlowPushCodec.unsubscribe_opcode(),
+          Protocol.custom_payload(body),
+          1,
+          timeout
+        )
     end
+
+    :ok
+  catch
+    :exit, _reason -> :ok
+  end
+
+  @spec unsubscribe_async(pid(), pos_integer(), pid(), reference(), timeout()) :: :ok
+  def unsubscribe_async(conn, subscription_id, reply_to, tag, timeout)
+      when is_pid(reply_to) and is_reference(tag) do
+    with {:ok, body} <- FlowPushCodec.unsubscribe_payload(subscription_id) do
+      Connection.async_request(
+        conn,
+        reply_to,
+        tag,
+        FlowPushCodec.unsubscribe_opcode(),
+        Protocol.custom_payload(body),
+        1,
+        timeout
+      )
+    end
+
+    :ok
   catch
     :exit, _reason -> :ok
   end
 
   @spec teardown(map(), timeout()) :: :ok
-  def teardown(%{conn: conn, conn_ref: ref, subscription_id: sub_id, closed: closed?}, timeout) do
+  def teardown(%{conn: conn, conn_ref: ref, closed: closed?} = state, timeout) do
     if is_pid(conn) and Process.alive?(conn) do
       if is_reference(ref), do: Process.demonitor(ref, [:flush])
-      unless closed?, do: unsubscribe(conn, sub_id, timeout)
+      unless closed?, do: unsubscribe_all(conn, state, timeout)
       Connection.close(conn)
     end
 
     :ok
+  end
+
+  defp unsubscribe_all(conn, state, timeout) do
+    deadline = DeadlineBudget.new(timeout)
+    draining = state |> Map.get(:draining, %{}) |> Map.keys()
+    ids = [state.subscription_id | draining] |> Enum.uniq() |> Enum.reject(&is_nil/1)
+
+    Enum.each(ids, fn sub_id ->
+      case DeadlineBudget.request_timeout(deadline) do
+        {:ok, remaining} -> unsubscribe(conn, sub_id, remaining)
+        {:error, :timeout} -> :ok
+      end
+    end)
   end
 
   defp bootstrap(conn, bootstrap_opts, deadline) do
@@ -107,17 +133,16 @@ defmodule FerricStore.Flow.PushConnection do
       end)
 
     case SessionBootstrap.establish(conn, opts) do
-      {:ok, _topology, _events} ->
-        :ok
-
-      {:error, _reason} = error ->
-        Connection.close(conn)
-        error
+      {:ok, _topology, _events} -> :ok
+      {:error, _reason} = error -> close_and_return(conn, error)
     end
   catch
-    :exit, reason ->
-      Connection.close(conn)
-      {:error, reason}
+    :exit, reason -> close_and_return(conn, {:error, reason})
+  end
+
+  defp close_and_return(conn, error) do
+    Connection.close(conn)
+    error
   end
 
   defp resolve_target(url, owner, opts) when is_binary(url) do
@@ -150,22 +175,23 @@ defmodule FerricStore.Flow.PushConnection do
 
   defp resolve_target(%{host: host, port: port} = target, owner, opts)
        when is_binary(host) and is_integer(port) and port in 1..65_535 do
-    merged = target |> Map.to_list() |> Keyword.merge(opts)
-    build_endpoint(host, port, owner, merged)
+    build_endpoint(host, port, owner, target |> Map.to_list() |> Keyword.merge(opts))
   end
 
   defp resolve_target(target, _owner, _opts), do: {:error, {:invalid_push_target, target}}
 
   defp build_endpoint(host, port, owner, opts) do
-    conn_opts = opts |> Keyword.take(ConnectionOptions.keys()) |> Map.new()
-
     endpoint =
-      conn_opts
-      |> Map.put(:host, host)
-      |> Map.put(:port, port)
-      |> Map.put(:tls, Keyword.get(opts, :tls, false))
-      |> Map.put(:event_handler, owner)
-      |> Map.put(:owner, owner)
+      opts
+      |> Keyword.take(ConnectionOptions.keys())
+      |> Map.new()
+      |> Map.merge(%{
+        host: host,
+        port: port,
+        tls: Keyword.get(opts, :tls, false),
+        event_handler: owner,
+        owner: owner
+      })
 
     bootstrap_opts = [
       client_name: Keyword.get(opts, :client_name, @default_client_name),

@@ -30,8 +30,9 @@ defmodule FerricStore.Queue.WorkerPush do
 
   @doc """
   Re-subscribes an active push worker when effective preferred partitions or
-  states change (for example after a worker-pool assignment update). Subscribes
-  the replacement first and unsubscribes the old subscription second.
+  states change (for example after a worker-pool assignment update). Opens the
+  replacement subscription with `0` initial credits and lets any previous
+  subscription drain its remaining credits before unsubscribing.
   """
   @spec maybe_resubscribe(map()) :: map()
   def maybe_resubscribe(%{mode: :push, subscription: sub, drained: false} = state)

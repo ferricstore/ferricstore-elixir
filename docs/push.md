@@ -68,6 +68,19 @@ why a worker stops after its first 64 jobs.
 The lease of a pushed job starts when the server sends it, and not when you get to it. Jobs that wait in the
 subscription use up their time. So give no more credits than you can work off well within a lease.
 
+## Switching preferences
+
+Calling `FerricStore.Flow.PushSubscription.resubscribe/3` (or letting `FerricStore.Queue.Worker`
+resubscribe on `:worker_pool` assignment updates) opens the replacement subscription with `0` initial
+credits and routes all subsequent `grant_credits/3` calls to it. Any previous subscription that still
+holds remaining credits stays open until those credits are consumed and is only unsubscribed once its
+remaining credits reach `0`.
+
+Preferences are advisory: until the previous subscription's remaining credits are consumed, up to that
+many Flows may still arrive under the previous preference. Keeping the previous subscription open while
+its credits drain prevents overfilling beyond the credit budget and prevents dropping or leaking leased
+Flows.
+
 ## Stopping
 
 A push worker that its supervisor stops ends its subscription, hands back the jobs that it has not started,

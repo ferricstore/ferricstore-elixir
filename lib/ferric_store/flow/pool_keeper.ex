@@ -127,7 +127,7 @@ defmodule FerricStore.Flow.PoolKeeper do
 
   defp initial_heartbeat(state) do
     case send_heartbeat(state) do
-      {:ok, %{assigned_partitions: assigned}} ->
+      {:ok, %{assigned_partitions: assigned}} when is_list(assigned) ->
         true = :ets.insert(state.table, {:assigned, assigned})
         {:ok, schedule(%{state | assigned: assigned})}
 
@@ -135,12 +135,16 @@ defmodule FerricStore.Flow.PoolKeeper do
         if fail_fast_error?(error),
           do: {:error, error},
           else: {:ok, state |> log_failure(error) |> schedule()}
+
+      unexpected ->
+        {:ok, state |> log_failure(unexpected) |> schedule()}
     end
   end
 
   defp run_periodic_heartbeat(state) do
     case send_heartbeat(state) do
-      {:ok, %{assigned_partitions: next, settling: settling}} ->
+      {:ok, %{assigned_partitions: next, settling: settling}}
+      when is_list(next) and is_boolean(settling) ->
         adopted = adopt(state.assigned, next, settling)
         true = :ets.insert(state.table, {:assigned, adopted})
         notify_worker(state, adopted)
@@ -148,6 +152,9 @@ defmodule FerricStore.Flow.PoolKeeper do
 
       {:error, error} ->
         state |> log_failure(error) |> schedule()
+
+      unexpected ->
+        state |> log_failure(unexpected) |> schedule()
     end
   end
 
@@ -158,6 +165,10 @@ defmodule FerricStore.Flow.PoolKeeper do
         timeout: state.timeout
       )
     end)
+  rescue
+    error -> {:error, error}
+  catch
+    kind, reason -> {:error, {kind, reason}}
   end
 
   defp adopt([], next, true), do: next
@@ -194,7 +205,7 @@ defmodule FerricStore.Flow.PoolKeeper do
   defp fail_fast_error?(_other), do: false
 
   defp log_failure(state, error) do
-    message = FailureFormatter.exception_message(error, inspect(error))
+    message = FailureFormatter.exception_message(error, FailureFormatter.inspect_term(error))
 
     if state.last_error != message do
       Logger.warning(
