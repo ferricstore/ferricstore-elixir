@@ -97,7 +97,7 @@ defmodule FerricStore.Workflow.Worker do
   A failed claim is tried again after `:poll_interval`, also while the server is away, and
   logged when the reason is a new one. So is every Flow whose outcome the server refuses,
   since it is not the worker's any more. The worker stops with `{:claim_refused, error}` when
-  the server refuses `:prefer_partitions`.
+  the server refuses `:prefer_partitions` or `:prefer_states`.
 
   When a policy limits how many Flows may run, a claim for more than there are places is
   refused as a whole. The worker then asks for as many as may run, and for one.
@@ -109,14 +109,16 @@ defmodule FerricStore.Workflow.Worker do
   options of `start_link/1`. `:states` are the keys of the handlers, `:lease_ms` is the lease
   that it extends, `nil` for none, `:shutdown` what it does when it is stopped,
   `:task_supervisor` runs the handlers, `:login_keeper` is the automatic temporary-login
-  renewal process (`nil` when none applies), `:on_login_expiring` is the optional callback
-  invoked before draining at login expiry, and `:drained` is `true` after `drain/2`.
+  renewal process (`nil` when none applies), `:pool_keeper` is the optional worker-pool
+  heartbeat keeper handle (`nil` when `:worker_pool` is not configured),
+  `:on_login_expiring` is the optional callback invoked before draining at login expiry,
+  and `:drained` is `true` after `drain/2`.
   """
 
   use GenServer
 
   alias FerricStore.{FailureFormatter, LoginExpiringEvent, Types, Workflow}
-  alias FerricStore.Flow.{LeaseKeeper, LoginKeeper}
+  alias FerricStore.Flow.{LeaseKeeper, LoginKeeper, PoolKeeper}
   alias FerricStore.Queue.{WorkerBatch, WorkerDrain}
   alias FerricStore.Workflow.{Outcome, WorkerPoll}
 
@@ -129,6 +131,7 @@ defmodule FerricStore.Workflow.Worker do
     :states,
     :task_supervisor,
     :login_keeper,
+    :pool_keeper,
     :on_login_expiring,
     :concurrency,
     :batch_size,
@@ -152,12 +155,15 @@ defmodule FerricStore.Workflow.Worker do
     * `:poll_interval` - milliseconds until the next look when no state had work, `50`
       unless given.
     * `:claim_opts` - more options for each claim, as in `FerricStore.Workflow.claim/3`, such
-      as `partition_key: :any` for Flows that have a partition. `:prefer_partitions` may also
-      be a function without arguments, which is asked before each claim. With
-      `block_ms: 5_000` the server holds the question for up to five seconds when no state
-      has work, and answers as soon as one has, so that work starts at once and an idle
-      worker asks seldom. One claim waits for all states, up to 64 pairs of a state and a
+      as `partition_key: :any` for Flows that have a partition. `:prefer_partitions` and
+      `:prefer_states` may also be functions without arguments, which are asked before each
+      claim. With `block_ms: 5_000` the server holds the question for up to five seconds when
+      no state has work, and answers as soon as one has, so that work starts at once and an
+      idle worker asks seldom. One claim waits for all states, up to 64 pairs of a state and a
       partition; a worker of more looks each `:poll_interval`.
+    * `:worker_pool` - optional worker-pool heartbeat settings (requires `ferricstore2`
+      `v0.2.18` or newer; off by default): `[pool: name, partition_keys: keys, ttl_ms: ms, worker: name]`.
+      Cannot be combined with explicit `:prefer_partitions` in `:claim_opts`.
     * `:lease_renewal` - `false` lets the leases end `:lease_ms` after the claim, `true`
       unless given. See [The lease of a Flow](#module-the-lease-of-a-flow).
     * `:drain_timeout` - how long running handlers may go on when the worker is stopped by
@@ -235,16 +241,18 @@ defmodule FerricStore.Workflow.Worker do
            validate_on_login_expiring(Keyword.get(opts, :on_login_expiring)),
          {:ok, concurrency} <- WorkerBatch.concurrency(opts),
          {:ok, drain_timeout} <- WorkerDrain.shutdown_timeout(opts),
+         claim_opts = Keyword.get(opts, :claim_opts, []),
          {:ok, supervisor} <- Task.Supervisor.start_link(),
-         {:ok, login_keeper} <- LoginKeeper.maybe_start_link(workflow.client, self()) do
-      claim_opts = Keyword.get(opts, :claim_opts, [])
-
+         {:ok, login_keeper} <- LoginKeeper.maybe_start_link(workflow.client, self()),
+         {:ok, pool_keeper} <-
+           PoolKeeper.maybe_start_link(workflow.client, self(), workflow.worker, claim_opts, opts) do
       state = %__MODULE__{
         workflow: workflow,
         handlers: handlers,
         states: Map.keys(handlers),
         task_supervisor: supervisor,
         login_keeper: login_keeper,
+        pool_keeper: pool_keeper,
         on_login_expiring: on_login_expiring,
         concurrency: concurrency,
         batch_size: Keyword.get(opts, :batch_size, @default_batch_size),
@@ -299,6 +307,7 @@ defmodule FerricStore.Workflow.Worker do
   @impl true
   def terminate(_reason, state) do
     LoginKeeper.stop(state.login_keeper)
+    PoolKeeper.leave_and_stop(state.pool_keeper)
     :ok
   end
 
@@ -312,8 +321,9 @@ defmodule FerricStore.Workflow.Worker do
 
   defp finish_drain(state, drain) do
     drain = WorkerDrain.notify_login_expiring(drain, state.on_login_expiring)
+    PoolKeeper.leave_and_stop(state.pool_keeper)
     WorkerDrain.reply(drain)
-    %{state | drained: true}
+    %{state | pool_keeper: nil, drained: true}
   end
 
   # A drain ends the round where it is.

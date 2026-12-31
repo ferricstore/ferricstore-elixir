@@ -7,6 +7,7 @@ defmodule FerricStore.Flow.PolicyRequest do
   alias FerricStore.Protocol.Opcodes
 
   @type_options [
+    {"archive", "ARCHIVE"},
     {"expected_generation", "EXPECTED_GENERATION"},
     {"replace", "REPLACE"},
     {"indexed_attributes", "INDEXED_ATTRIBUTES"},
@@ -71,6 +72,7 @@ defmodule FerricStore.Flow.PolicyRequest do
     end)
   end
 
+  defp text("archive", nil), do: "NONE"
   defp text("indexed_attributes", names), do: Jason.encode!(names || [])
   defp text("indexed_state_meta", [name | _none]), do: to_string(name)
   defp text("indexed_state_meta", none) when none in [nil, []], do: ""

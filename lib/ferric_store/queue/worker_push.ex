@@ -5,7 +5,10 @@ defmodule FerricStore.Queue.WorkerPush do
   # the subscription's next batch and sends the worker `{:push_batch, jobs}`
   # or, when the subscription ended, `{:push_closed, reason}`.
 
-  alias FerricStore.Flow.{ClaimPreference, PushSubscription}
+  require Logger
+
+  alias FerricStore.FailureFormatter
+  alias FerricStore.Flow.{ClaimPreference, PoolKeeper, PushSubscription}
   alias FerricStore.Queue
   alias FerricStore.Queue.WorkerPull
 
@@ -18,18 +21,38 @@ defmodule FerricStore.Queue.WorkerPush do
   def start(%{target: nil, mode: :push}, _credits), do: {:error, {:missing_option, :target}}
 
   def start(state, initial_credits) do
-    case obstacle(state.claim_opts) do
+    case obstacle(state.claim_opts, Map.get(state, :pool_keeper)) do
       nil -> push(state, initial_credits)
       _obstacle when state.mode == :auto -> pull(state)
       obstacle -> {:error, {:invalid_option, :claim_opts, obstacle}}
     end
   end
 
+  @doc """
+  Re-subscribes an active push worker when effective preferred partitions or
+  states change (for example after a worker-pool assignment update). Subscribes
+  the replacement first and unsubscribes the old subscription second.
+  """
+  @spec maybe_resubscribe(map()) :: map()
+  def maybe_resubscribe(%{mode: :push, subscription: sub, drained: false} = state)
+      when is_pid(sub) do
+    effective = effective_claim_opts(state)
+    signature = preference_signature(effective)
+
+    if signature == Map.get(state, :push_preference) do
+      state
+    else
+      resubscribe(state, effective, signature)
+    end
+  end
+
+  def maybe_resubscribe(state), do: state
+
   # What in the claim options a subscription cannot do.
-  defp obstacle(claim_opts) do
+  defp obstacle(claim_opts, pool_keeper) do
     cond do
       not WorkerPull.compact_claims?(claim_opts) -> :push_needs_compact_claims
-      ClaimPreference.changes?(claim_opts) -> :push_needs_fixed_preference
+      is_nil(pool_keeper) and ClaimPreference.changes?(claim_opts) -> :push_needs_fixed_preference
       true -> nil
     end
   end
@@ -69,14 +92,23 @@ defmodule FerricStore.Queue.WorkerPush do
   end
 
   defp push(state, initial_credits) do
+    effective = effective_claim_opts(state)
+
     opts =
-      state.claim_opts
+      effective
       |> Keyword.put_new(:initial_credits, initial_credits)
       |> Keyword.put_new(:max_batch, state.batch_size)
 
     case Queue.open_push_subscription(state.queue, state.target, opts) do
       {:ok, sub} ->
-        {:ok, %{state | mode: :push, subscription: sub, receiver_task: receive_next(sub)}}
+        {:ok,
+         %{
+           state
+           | mode: :push,
+             subscription: sub,
+             receiver_task: receive_next(sub),
+             push_preference: preference_signature(effective)
+         }}
 
       {:error, reason} ->
         if state.mode == :auto and WorkerPull.push_unavailable?(reason),
@@ -84,6 +116,39 @@ defmodule FerricStore.Queue.WorkerPush do
           else: {:error, reason}
     end
   end
+
+  defp resubscribe(state, effective, signature) do
+    merged =
+      [
+        state: state.queue.state,
+        worker: state.queue.worker,
+        lease_ms: state.queue.lease_ms,
+        codec: state.queue.codec
+      ]
+      |> Keyword.merge(effective)
+
+    case PushSubscription.resubscribe(state.subscription, merged) do
+      :ok ->
+        %{state | push_preference: signature}
+
+      {:error, reason} ->
+        Logger.warning(
+          "ferricstore: push resubscribe failed for #{inspect(state.queue.type)}: " <>
+            FailureFormatter.inspect_term(reason)
+        )
+
+        state
+    end
+  end
+
+  defp effective_claim_opts(state) do
+    state.claim_opts
+    |> ClaimPreference.ask()
+    |> PoolKeeper.apply_claim_opts(Map.get(state, :pool_keeper))
+  end
+
+  defp preference_signature(opts),
+    do: {Keyword.get(opts, :prefer_partitions), Keyword.get(opts, :prefer_states)}
 
   defp received do
     receive do

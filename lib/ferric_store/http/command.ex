@@ -4,6 +4,7 @@ defmodule FerricStore.HTTP.Command do
   alias FerricStore.{ClientSession, Types}
   alias FerricStore.HTTP.{CommandDeadline, Error, Options, Response, Transport}
   alias FerricStore.Protocol.{CommandName, CommandSpec, PipelineCommand, PipelineRequest}
+  alias FerricStore.Transport.CapabilityErrors
 
   @pipeline_opcode CommandSpec.fetch!(:pipeline).opcode
   @command_exec_opcode CommandSpec.fetch!(:command_exec).opcode
@@ -133,13 +134,16 @@ defmodule FerricStore.HTTP.Command do
   end
 
   defp execute_single(config, command, budget) do
-    with :ok <- CommandDeadline.ensure_active(budget),
-         {:ok, status, headers, envelope} <- Transport.post(config, [command], budget),
-         :ok <- ClientSession.observe_http_headers(config.server_clock, headers),
-         {:ok, [result]} <- Response.values(status, envelope, 1, headers),
-         :ok <- CommandDeadline.ensure_active(budget, :unknown) do
-      result
-    end
+    result =
+      with :ok <- CommandDeadline.ensure_active(budget),
+           {:ok, status, headers, envelope} <- Transport.post(config, [command], budget),
+           :ok <- ClientSession.observe_http_headers(config.server_clock, headers),
+           {:ok, [result]} <- Response.values(status, envelope, 1, headers),
+           :ok <- CommandDeadline.ensure_active(budget, :unknown) do
+        result
+      end
+
+    CapabilityErrors.translate_http(command, result)
   end
 
   defp execute_pipeline(config, commands, budget) do

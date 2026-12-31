@@ -34,6 +34,7 @@ defmodule FerricStore.Protocol.FlowPushCodec do
                 "reclaim_ratio",
                 "priority",
                 "prefer_partitions",
+                "prefer_states",
                 "prefer_window_ms"
               ])
 

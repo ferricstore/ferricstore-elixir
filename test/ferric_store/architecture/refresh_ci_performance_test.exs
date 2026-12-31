@@ -151,19 +151,19 @@ defmodule FerricStore.Architecture.RefreshCiPerformanceTest do
     refute topology_test =~ "monotonic_time"
   end
 
-  test "CI and release validate against the pinned ferricstore2 v0.2.17 binary" do
+  test "CI and release validate against the pinned ferricstore2 v0.2.18 binary" do
     ensure_script =
       File.read!(Path.expand("../../../scripts/ensure_ferricstore2.sh", __DIR__))
 
     integration_script =
       File.read!(Path.expand("../../../scripts/test_integration.sh", __DIR__))
 
-    assert ensure_script =~ ~s(VERSION="0.2.17")
+    assert ensure_script =~ ~s(VERSION="0.2.18")
     assert ensure_script =~ "https://github.com/ferricstore/ferricstore2/releases/download"
-    assert ensure_script =~ "44d339b9c078e80094b7c913dd74d457ba94ef4b19f0607218b28d474d3351b0"
-    assert ensure_script =~ "ff10e8c7c29c35ff45ce2760dbe4ab33f70991533d6970c02f02119c80bce3fb"
-    assert ensure_script =~ "9aa4dda45d706ce1f0cf7cc487d08b529b9eb5017b1b521f6f2a144377789746"
-    assert ensure_script =~ "82923f77740c5f6aa7a13191b7559825867390bcb6ce4857880547914438bf72"
+    assert ensure_script =~ "1f449163c59319009c25c954e3423054a566e8f7dda78babc8de8909a4e04c8f"
+    assert ensure_script =~ "086a38b4b6a617616622cc5a0e29df852d7de63277d9c4199b7637f6b612b4f6"
+    assert ensure_script =~ "8f6d7c9275af33820c7b7114ee5f01e990eb3c36a37e7f568ebf6cd5e53524aa"
+    assert ensure_script =~ "807edc74bd1a634d4aa0c3ac1ace9e0cff81513aa2ae1108861305c1c7fdbe6c"
 
     refute File.exists?(Path.expand("../../../scripts/server_build_compat.patch", __DIR__))
     refute File.exists?(Path.expand("../../../scripts/build_integration_server.sh", __DIR__))

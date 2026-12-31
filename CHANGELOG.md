@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+- Added `ferricstore2` `v0.2.18` support for **Preferred States (ADR-066)**:
+  - Added `:prefer_states` on `FerricStore.Flow.claim_due/3`, `complete_and_claim/4`,
+    `open_push_subscription/3`, `FerricStore.Queue.Worker`, `FerricStore.Workflow.Worker`
+    (including 0-arity dynamic providers and multi-state workflow claims), and
+    `FerricStore.SDK.Flow.claim_due/3`. Refuses `:prefer_states` on `FerricStore.SDK.Flow.reclaim/3`.
+  - Validates 1..16 unique non-empty states (refusing `"running"` and `"any"`), checks membership
+    against `:state`/`:states` when specified, enforces `max(1, length(prefer_partitions)) * max(1, length(prefer_states)) <= 64`,
+    and shares `:prefer_window_ms`.
+  - Encodes bit `0x40` in compact binary claim bodies (`0x0203`, `0x025C`, `0x025D`), gates on
+    the `claim_state_preference: true` handshake capability (refusing locally on older servers
+    before sending), and maps HTTP refusals cleanly.
+- Added `ferricstore2` `v0.2.18` support for **Worker Heartbeat (ADR-067)**:
+  - Added leader-routed `FerricStore.Flow.Workers` (`heartbeat/5`, `leave/4`, `list/3`),
+    `FerricStore.Flow` helpers (`worker_heartbeat/5`, `worker_leave/4`, `list_workers/3`), and
+    `FerricStore.SDK.Flow` commands (`worker_heartbeat/3`, `worker_leave/3`, `workers/3`) gated
+    on the `worker_heartbeat: true` handshake capability.
+  - Added opt-in `:worker_pool` support (off by default) to `FerricStore.Queue.Worker` (pull and
+    push modes) and `FerricStore.Workflow.Worker`, with fast-fail on older servers, periodic
+    renewal every `div(ttl_ms, 3)`, `settling` handling, partition slicing to
+    `min(16, div(64, max(1, length(prefer_states))))`, zero-drop push resubscription (subscribe
+    new first, unsubscribe old second, processing all in-flight jobs), and clean `FLOW.WORKER_LEAVE`
+    after finishing/releasing held jobs on stop/drain.
+- Added `ferricstore2` `v0.2.18` support for **S3 Flow Archive (ADR-068)**:
+  - Added type-level `:archive` support on `FerricStore.Flow.policy_set/3` (`archive: "audit"` or
+    `archive: nil` / `:none` to clear) and `:archive` decoding on `FerricStore.Flow.PolicySnapshot`,
+    gated on `flow_archive: true` without requiring `"archive"` in the server's `FLOW.POLICY.SET`
+    handshake schema field list.
+  - Added `FerricStore.Flow.Archive` (`status/2`, `get/3`, `list/3`, `stream/3`, `restore/3`,
+    `erase/3`, `classify_restore_error/1`), `FerricStore.Flow` helpers (`archive_status/2`,
+    `archive_get/3`, `archive_list/3`, `archive_stream/3`, `archive_restore/3`, `archive_erase/3`),
+    and `FerricStore.SDK.Flow` archive commands gated on `flow_archive: true`.
+  - `Archive.stream/3` lazily pages until `cursor == nil` (including across empty pages) and
+    deduplicates `{partition_key, id, version}`; `Archive.restore/3` classifies restore errors;
+    `Archive.erase/3` defaults `:timeout` to `60_000` ms and never treats errors/timeouts as done.
+- Updated `scripts/ensure_ferricstore2.sh` and CI/release workflows to test against `ferricstore2`
+  `v0.2.18`.
+
 ## 0.24.0 - 2026-12-31
 
 - Added the temporary logins client API (`ACL ISSUE`, `ACL RENEW`, `ACL REVOKE`, `ACL ISSUED`)

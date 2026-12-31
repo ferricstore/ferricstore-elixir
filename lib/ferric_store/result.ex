@@ -20,6 +20,15 @@ defmodule FerricStore.Result do
     %Error{message: message, status: :error, raw: reason}
   end
 
+  defp to_error({tag, message} = reason)
+       when tag in [
+              :claim_state_preference_unsupported,
+              :worker_heartbeat_unsupported,
+              :flow_archive_unsupported
+            ] and is_binary(message) do
+    %Error{message: message, status: :error, raw: reason}
+  end
+
   defp to_error({status, value}) when status in [:error, :auth, :noperm, :busy, :bad_request] do
     %Error{message: format_reason(value), status: status, raw: value}
   end

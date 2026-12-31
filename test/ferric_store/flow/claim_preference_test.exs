@@ -7,6 +7,7 @@ defmodule FerricStore.Flow.ClaimPreferenceTest do
   alias FerricStore.Protocol.{FlowCompleteClaimPipeline, FlowPushCodec}
   alias FerricStore.Queue.Worker, as: QueueWorker
   alias FerricStore.Test.{FlowStore, NativeServer}
+  alias FerricStore.Transport.CapabilityErrors
   alias FerricStore.Workflow.Worker, as: WorkflowWorker
 
   @complete_and_claim 0x025C
@@ -55,7 +56,8 @@ defmodule FerricStore.Flow.ClaimPreferenceTest do
              invalid(:prefer_window_ms, :expected_positive_exact_integer)},
             {[prefer_partitions: ["a"], prefer_window_ms: 4_294_967_296],
              invalid(:prefer_window_ms, {:maximum, 4_294_967_295})},
-            {[prefer_window_ms: 5_000], {:missing_flow_options, :claim_due, [:prefer_partitions]}}
+            {[prefer_window_ms: 5_000],
+             {:missing_flow_options, :claim_due, [:prefer_partitions, :prefer_states]}}
           ] do
         opts = [worker: "w", state: "queued"] ++ opts
         assert {:error, %FerricStore.Error{raw: ^reason}} = Flow.claim_due(client, "gen", opts)
@@ -73,8 +75,8 @@ defmodule FerricStore.Flow.ClaimPreferenceTest do
                ClaimPreference.validate(prefer_partitions: ["a"], prefer_window_ms: 0xFFFF_FFFF)
 
       missing_partitions_err = %FerricStore.Error{
-        message: "{:missing_flow_options, :claim_due, [:prefer_partitions]}",
-        raw: {:missing_flow_options, :claim_due, [:prefer_partitions]}
+        message: "{:missing_flow_options, :claim_due, [:prefer_partitions, :prefer_states]}",
+        raw: {:missing_flow_options, :claim_due, [:prefer_partitions, :prefer_states]}
       }
 
       assert ClaimPreference.refused?(missing_partitions_err, prefer_window_ms: 5_000)
@@ -247,6 +249,280 @@ defmodule FerricStore.Flow.ClaimPreferenceTest do
              QueueWorker.start_link([mode: :push] ++ opts)
   end
 
+  describe "preferred states (ADR-066)" do
+    test "payload includes prefer_states and shares prefer_window_ms" do
+      payload =
+        Flow.claim_due_payload("page",
+          worker: "artist",
+          prefer_states: ["draw", "ink"],
+          prefer_window_ms: 5_000
+        )
+
+      assert payload["prefer_states"] == ["draw", "ink"]
+      assert payload["prefer_window_ms"] == 5_000
+      refute Map.has_key?(payload, "prefer_partitions")
+
+      both =
+        Flow.claim_due_payload("page",
+          worker: "artist",
+          prefer_partitions: ["book-1"],
+          prefer_states: ["draw"],
+          prefer_window_ms: 7_500
+        )
+
+      assert both["prefer_partitions"] == ["book-1"]
+      assert both["prefer_states"] == ["draw"]
+      assert both["prefer_window_ms"] == 7_500
+
+      assert ClaimPreference.text_args(
+               prefer_partitions: ["book-1"],
+               prefer_states: ["draw", "ink"],
+               prefer_window_ms: 5_000
+             ) == [
+               "PREFER_PARTITIONS",
+               "1",
+               "book-1",
+               "PREFER_STATES",
+               "2",
+               "draw",
+               "ink",
+               "PREFER_WINDOW_MS",
+               "5000"
+             ]
+    end
+
+    test "validates 1..16 unique non-empty states, reserved names, states filter, and 64-pair bound" do
+      {store, client} = FlowStore.start(self(), [])
+      sixteen = for i <- 1..16, do: "s-#{i}"
+      seventeen = for i <- 1..17, do: "s-#{i}"
+      nine_parts = for i <- 1..9, do: "p-#{i}"
+      eight_states = for i <- 1..8, do: "s-#{i}"
+
+      assert :ok == ClaimPreference.validate(prefer_states: sixteen)
+      assert :ok == ClaimPreference.validate(prefer_states: [])
+      assert :ok == ClaimPreference.validate(prefer_states: nil)
+      assert :ok == ClaimPreference.validate(state: "draw", prefer_states: ["draw"])
+      assert :ok == ClaimPreference.validate(state: :any, prefer_states: ["draw"])
+      assert :ok == ClaimPreference.validate(states: ["draw", "letter"], prefer_states: ["draw"])
+
+      assert :ok ==
+               ClaimPreference.validate(
+                 prefer_partitions: Enum.take(nine_parts, 8),
+                 prefer_states: eight_states
+               )
+
+      assert :ok ==
+               ClaimPreference.validate(
+                 prefer_partitions: for(i <- 1..16, do: "p-#{i}"),
+                 prefer_states: ["s-1", "s-2", "s-3", "s-4"]
+               )
+
+      for {opts, reason} <- [
+            {[prefer_states: "draw"], invalid(:prefer_states, :expected_state_list)},
+            {[prefer_states: [""]], invalid(:prefer_states, :expected_state_list)},
+            {[prefer_states: ["draw" | "ink"]], invalid(:prefer_states, :expected_state_list)},
+            {[prefer_states: seventeen], invalid(:prefer_states, {:maximum_items, 16})},
+            {[prefer_states: ["running"]], invalid(:prefer_states, :reserved_running_state)},
+            {[prefer_states: ["any"]], invalid(:prefer_states, :reserved_any_state)},
+            {[prefer_states: ["ANY"]], invalid(:prefer_states, :reserved_any_state)},
+            {[prefer_states: ["draw", "draw"]], invalid(:prefer_states, :duplicate_states)},
+            {[state: "letter", prefer_states: ["draw"]],
+             invalid(:prefer_states, {:state_not_claimed, "draw"})},
+            {[states: ["letter", "ink"], prefer_states: ["draw"]],
+             invalid(:prefer_states, {:state_not_claimed, "draw"})},
+            {[prefer_partitions: nine_parts, prefer_states: eight_states],
+             invalid(:prefer_states, {:maximum_preference_pairs, 64})}
+          ] do
+        opts = [worker: "w"] ++ opts
+        assert {:error, %FerricStore.Error{raw: ^reason}} = Flow.claim_due(client, "page", opts)
+      end
+
+      assert FlowStore.calls(store, :claim_due) == []
+
+      assert {:error,
+              {:invalid_flow_option, :reclaim, :prefer_states, :not_supported_for_reclaim}} =
+               FerricStore.SDK.Flow.reclaim(client, %{
+                 type: "page",
+                 worker: "w",
+                 prefer_states: ["draw"]
+               })
+    end
+
+    test "compact binary body encodes bit 0x40 and shared window in exact wire order" do
+      # States only (0x40) with explicit window
+      claim_states = %{
+        "type" => "page",
+        "worker" => "w",
+        "partition_key" => "ANY",
+        "prefer_states" => ["draw", "ink"],
+        "prefer_window_ms" => 5_000
+      }
+
+      assert {:ok, body} = FlowPushCodec.claim_due_iodata(claim_states)
+
+      expected_states =
+        <<1 + 0x40, 3::32, "ANY", 5_000::signed-64, 2::32, 4::32, "draw", 3::32, "ink">>
+
+      assert String.ends_with?(IO.iodata_to_binary(body), <<1>> <> expected_states)
+
+      # Both partitions (0x80) and states (0x40): window sent ONCE, partitions then states
+      claim_both = %{
+        "type" => "page",
+        "worker" => "w",
+        "partition_keys" => ["b-1", "b-2"],
+        "prefer_partitions" => ["b-2"],
+        "prefer_states" => ["draw"],
+        "prefer_window_ms" => 9_000
+      }
+
+      assert {:ok, both_body} = FlowPushCodec.claim_due_iodata(claim_both)
+
+      expected_both =
+        <<2 + 0x80 + 0x40, 2::32, 3::32, "b-1", 3::32, "b-2", 9_000::signed-64, 1::32, 3::32,
+          "b-2", 1::32, 4::32, "draw">>
+
+      assert String.ends_with?(IO.iodata_to_binary(both_body), <<1>> <> expected_both)
+
+      # Default window (-1) when prefer_states is present without prefer_window_ms
+      claim_default_window = %{
+        "type" => "page",
+        "worker" => "w",
+        "prefer_states" => ["draw"]
+      }
+
+      assert {:ok, def_body} = FlowPushCodec.claim_due_iodata(claim_default_window)
+      expected_def = <<0x40, -1::signed-64, 1::32, 4::32, "draw">>
+      assert String.ends_with?(IO.iodata_to_binary(def_body), <<1>> <> expected_def)
+
+      # Invalid prefer_states rejected by compact codec
+      for bad <- [
+            %{"prefer_states" => ["running"]},
+            %{"prefer_states" => ["any"]},
+            %{"prefer_states" => ["draw", "draw"]},
+            %{"prefer_states" => for(i <- 1..17, do: "s#{i}")},
+            %{
+              "prefer_partitions" => for(i <- 1..9, do: "p#{i}"),
+              "prefer_states" => for(i <- 1..8, do: "s#{i}")
+            }
+          ] do
+        assert :error ==
+                 FlowPushCodec.claim_due_iodata(
+                   Map.merge(%{"type" => "page", "worker" => "w"}, bad)
+                 )
+      end
+    end
+
+    test "refuses prefer_states locally on older servers lacking claim_state_preference" do
+      %{client: client, url: url} = start_client(startup_v0218(true, false))
+      opts = [worker: "w", partition_key: "ANY", prefer_states: ["draw"], prefer_window_ms: 5_000]
+
+      assert {:error, %FerricStore.Error{raw: {:claim_state_preference_unsupported, msg}}} =
+               Flow.claim_due(client, "page", opts)
+
+      assert msg =~ "requires ferricstore2 0.2.18 or newer"
+
+      # complete_and_claim MUST fail locally BEFORE running complete_many!
+      assert {:error, %FerricStore.Error{raw: {:claim_state_preference_unsupported, msg2}}} =
+               Flow.complete_and_claim(client, [@job], "page", opts)
+
+      assert msg2 =~ "requires ferricstore2 0.2.18 or newer"
+
+      # Push subscribe MUST refuse locally too!
+      assert {:error, {:claim_state_preference_unsupported, msg3}} =
+               Flow.open_push_subscription(url, "page", opts)
+
+      assert msg3 =~ "requires ferricstore2 0.2.18 or newer"
+
+      # Zero flow commands ever hit the wire!
+      assert requests(0) == []
+    end
+
+    test "sends prefer_states over wire when server advertises claim_state_preference" do
+      %{client: client, url: url} = start_client(startup_v0218(true, true))
+
+      opts = [
+        worker: "w",
+        partition_key: "ANY",
+        prefer_partitions: ["m-b"],
+        prefer_states: ["draw"],
+        prefer_window_ms: 5_000
+      ]
+
+      assert [] == Flow.claim_due(client, "page", opts)
+
+      assert %{claimed: _} =
+               Flow.complete_and_claim(client, [@job], "page", [fallback: false] ++ opts)
+
+      {:ok, sub} = Flow.open_push_subscription(url, "page", opts)
+
+      reqs = requests(3)
+      assert [@claim_due, @complete_and_claim, @subscribe] = opcodes(reqs)
+      assert Enum.at(reqs, 0).payload["prefer_states"] == ["draw"]
+
+      tail = <<5_000::signed-64, 1::32, 3::32, "m-b", 1::32, 4::32, "draw">>
+      assert String.ends_with?(Enum.at(reqs, 1).payload, tail)
+      assert String.ends_with?(Enum.at(reqs, 2).payload, tail)
+      Flow.PushSubscription.close(sub)
+    end
+
+    test "maps HTTP older-server prefer_states refusal cleanly" do
+      cmd = %{
+        "command" => "FLOW.CLAIM_DUE",
+        "opcode" => @claim_due,
+        "payload" => %{"type" => "page", "worker" => "w", "prefer_states" => ["draw"]}
+      }
+
+      assert {:error, {:claim_state_preference_unsupported, msg}} =
+               CapabilityErrors.translate_http(
+                 cmd,
+                 {:error, %{"message" => "ERR native unknown flow option prefer_states"}}
+               )
+
+      assert msg =~ "requires ferricstore2 0.2.18 or newer"
+    end
+
+    test "workflow worker with multiple handlers sends a single multi-state claim with prefer_states" do
+      {store, client} = FlowStore.start(self(), [{"p-1", "letter"}, {"p-2", "draw"}])
+      test_pid = self()
+
+      {:ok, next_state} = Agent.start_link(fn -> [["draw"], ["letter"]] end)
+
+      provider = fn ->
+        Agent.get_and_update(next_state, fn
+          [last] -> {last, [last]}
+          [head | tail] -> {head, tail}
+        end)
+      end
+
+      workflow = Workflow.new(client, "page")
+
+      start_supervised!(
+        {WorkflowWorker,
+         workflow: workflow,
+         poll_interval: 5,
+         batch_size: 2,
+         claim_opts: [prefer_states: provider, prefer_window_ms: 5_000],
+         handlers: %{
+           "draw" => fn job ->
+             send(test_pid, {:handled, "draw", job["id"]})
+             :complete
+           end,
+           "letter" => fn job ->
+             send(test_pid, {:handled, "letter", job["id"]})
+             :complete
+           end
+         }}
+      )
+
+      assert_receive {:handled, "draw", "p-2"}, 2_000
+      assert_receive {:handled, "letter", "p-1"}, 2_000
+      calls = claims(store, 2)
+      assert Enum.sort(Enum.at(calls, 0)["states"]) == ["draw", "letter"]
+      assert Enum.at(calls, 0)["prefer_states"] == ["draw"]
+      assert Enum.at(calls, 1)["prefer_states"] == ["letter"]
+    end
+  end
+
   defp invalid(option, expected), do: {:invalid_flow_option, :claim_due, option, expected}
 
   defp start_worker(context, ids, claim_opts, refusal \\ nil) do
@@ -277,7 +553,9 @@ defmodule FerricStore.Flow.ClaimPreferenceTest do
     end
   end
 
-  defp startup(prefers?) do
+  defp startup(prefers?), do: startup_v0218(prefers?, false)
+
+  defp startup_v0218(prefers?, prefers_states?) do
     path = ["capabilities", "response_codecs", "compact_response_opcodes"]
 
     NativeServer.startup_payload()
@@ -288,6 +566,7 @@ defmodule FerricStore.Flow.ClaimPreferenceTest do
       })
     end)
     |> put_in(["capabilities", "claim_preference"], prefers?)
+    |> put_in(["capabilities", "claim_state_preference"], prefers_states?)
   end
 
   defp start_client(startup) do

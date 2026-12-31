@@ -37,8 +37,21 @@ defmodule FerricStore.DocumentationFlowRunTest do
     FerricStore.Workflow.Worker
   ]
 
-  # Examples that show a piece of a module, so there is nothing to call.
-  @not_run ["FerricStore.Codec.decode/1", "FerricStore.Codec.encode/1"]
+  # Examples that show a piece of a module, or require an S3 archive bucket
+  # (FERRICSTORE_ARCHIVE_URL / FERRICSTORE_ARCHIVE_CLASSES, covered by :archive_s3 tests).
+  @not_run [
+    "FerricStore.Codec.decode/1",
+    "FerricStore.Codec.encode/1",
+    "FerricStore.Flow.archive_erase/3",
+    "FerricStore.Flow.archive_get/3",
+    "FerricStore.Flow.archive_list/3",
+    "FerricStore.Flow.archive_restore/3",
+    "FerricStore.Flow.archive_stream/3",
+    "FerricStore.SDK.Flow.archive_erase/3",
+    "FerricStore.SDK.Flow.archive_get/3",
+    "FerricStore.SDK.Flow.archive_list/3",
+    "FerricStore.SDK.Flow.archive_restore/3"
+  ]
 
   # Guides whose examples run from top to bottom, as a reader would try them.
   @guides ~w(quickstart concepts queues workflow check retries data children signals schedules governance push
@@ -53,7 +66,8 @@ defmodule FerricStore.DocumentationFlowRunTest do
     "SDK.Invocation",
     "Management.set_user",
     "subscribe_events",
-    "ExUnit."
+    "ExUnit.",
+    "FerricStore.Flow.Archive"
   ]
 
   for module <- @modules do

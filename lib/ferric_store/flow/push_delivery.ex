@@ -4,10 +4,86 @@ defmodule FerricStore.Flow.PushDelivery do
   # Who gets a pushed batch: the state of FerricStore.Flow.PushSubscription
   # that holds batches nobody has received and callers that wait for one.
 
-  alias FerricStore.Flow.PushOptions
+  alias FerricStore.Flow.{PushConnection, PushOptions}
   alias FerricStore.Protocol.FlowPushCodec
 
   @push_batch_opcode FlowPushCodec.batch_opcode()
+
+  @spec resubscribe(map(), keyword(), timeout()) :: {:reply, :ok | {:error, term()}, map()}
+  def resubscribe(state, claim_opts, timeout) do
+    new_sub_id = state.subscription_id + 1
+    old_sub_id = state.subscription_id
+    opts = Keyword.put_new(claim_opts, :max_batch, state.max_batch)
+
+    with {:ok, claim} <- PushOptions.build_claim_payload(state.type, opts),
+         :ok <-
+           PushConnection.subscribe(
+             state.conn,
+             new_sub_id,
+             state.initial_credits,
+             state.max_batch,
+             claim,
+             timeout
+           ) do
+      PushConnection.unsubscribe(state.conn, old_sub_id, timeout)
+
+      next_state = %{
+        state
+        | subscription_id: new_sub_id,
+          draining_sub_ids: MapSet.put(state.draining_sub_ids, old_sub_id)
+      }
+
+      {:reply, :ok, next_state}
+    else
+      {:error, _reason} = error -> {:reply, error, state}
+    end
+  end
+
+  @spec grant_credits(map(), non_neg_integer(), boolean(), timeout()) ::
+          {:reply, :ok | {:error, term()}, map()}
+  def grant_credits(state, credits, no_reply, timeout) do
+    skip = min(credits, state.draining_credit_skip)
+    grant = credits - skip
+    next_state = %{state | draining_credit_skip: state.draining_credit_skip - skip}
+
+    reply =
+      if grant > 0,
+        do:
+          PushConnection.grant_credits(
+            state.conn,
+            state.subscription_id,
+            grant,
+            no_reply,
+            timeout
+          ),
+        else: :ok
+
+    {:reply, reply, next_state}
+  end
+
+  @spec deliver_frame(map(), pos_integer(), list()) :: map()
+  def deliver_frame(state, sub_id, rows) do
+    cond do
+      sub_id == state.subscription_id -> decode_and_deliver(state, rows, false)
+      MapSet.member?(state.draining_sub_ids, sub_id) -> decode_and_deliver(state, rows, true)
+      true -> state
+    end
+  end
+
+  defp decode_and_deliver(state, rows, draining?) do
+    case PushOptions.decode_rows(rows, state.codec) do
+      {:error, error} ->
+        fail(state, error)
+
+      jobs when is_list(jobs) ->
+        state =
+          if draining?,
+            do: %{state | draining_credit_skip: state.draining_credit_skip + length(jobs)},
+            else: state
+
+        deliver(state, jobs)
+    end
+  end
 
   @spec deliver(map(), [map()]) :: map()
   def deliver(%{waiters: [{_token, from, timer} | rest]} = state, jobs) do
@@ -55,18 +131,27 @@ defmodule FerricStore.Flow.PushDelivery do
   @spec undelivered(map(), pid() | nil) :: [map()]
   def undelivered(state, conn) do
     held = state.queue |> :queue.to_list() |> Enum.concat()
-    held ++ late(conn, state.subscription_id, state.codec)
+    sub_ids = MapSet.put(Map.get(state, :draining_sub_ids, MapSet.new()), state.subscription_id)
+    held ++ late(conn, sub_ids, state.codec)
   end
 
-  defp late(conn, sub_id, codec) do
+  defp late(conn, sub_ids, codec) do
     receive do
-      {:ferricstore_server_frame, ^conn, @push_batch_opcode, {:jobs, ^sub_id, rows}} ->
-        case PushOptions.decode_rows(rows, codec) do
-          jobs when is_list(jobs) -> jobs ++ late(conn, sub_id, codec)
-          {:error, _reason} -> late(conn, sub_id, codec)
+      {:ferricstore_server_frame, ^conn, @push_batch_opcode, {:jobs, sub_id, rows}} ->
+        if MapSet.member?(sub_ids, sub_id) do
+          decode_late(rows, codec) ++ late(conn, sub_ids, codec)
+        else
+          late(conn, sub_ids, codec)
         end
     after
       0 -> []
+    end
+  end
+
+  defp decode_late(rows, codec) do
+    case PushOptions.decode_rows(rows, codec) do
+      jobs when is_list(jobs) -> jobs
+      {:error, _reason} -> []
     end
   end
 end

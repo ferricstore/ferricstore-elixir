@@ -5,6 +5,8 @@ defmodule FerricStore.Flow.PolicyValueNormalizer do
 
   @array_options ~w(indexed_attributes indexed_state_meta)
 
+  def normalize("archive", :none), do: nil
+
   def normalize(key, values) when key in @array_options and is_list(values),
     do: Enum.map(values, &normalize(nil, &1))
 

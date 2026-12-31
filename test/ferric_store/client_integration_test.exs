@@ -191,7 +191,7 @@ defmodule FerricStore.ClientIntegrationTest do
       |> Enum.uniq()
       |> Enum.sort()
 
-    assert length(commands) == 72
+    assert length(commands) == 80
 
     Enum.each(commands, fn command ->
       case CommandSpec.fetch(command) do
@@ -1617,7 +1617,20 @@ defmodule FerricStore.ClientIntegrationTest do
       approval_list: %{flow_id: id},
       governance_overview: %{scope: scope},
       budget_list: %{scope: scope},
-      limit_list: %{scope: scope}
+      limit_list: %{scope: scope},
+      worker_heartbeat: %{
+        pool: "#{base}-pool",
+        worker: "#{base}-worker",
+        partition_keys: ["#{base}-part"],
+        ttl_ms: 5_000
+      },
+      workers: %{pool: "#{base}-pool"},
+      worker_leave: %{pool: "#{base}-pool", worker: "#{base}-worker"},
+      archive_status: %{},
+      archive_get: %{id: "#{base}-missing"},
+      archive_list: %{type: type},
+      archive_restore: %{id: "#{base}-missing"},
+      archive_erase: %{id: "#{base}-missing"}
     ]
   end
 
@@ -1665,6 +1678,9 @@ defmodule FerricStore.ClientIntegrationTest do
     assert options["version"] == 1
     assert options["server"]["node"] == "ferricstore2"
     assert get_in(options, ["capabilities", "claim_preference"]) == true
+    assert get_in(options, ["capabilities", "claim_state_preference"]) == true
+    assert get_in(options, ["capabilities", "worker_heartbeat"]) == true
+    assert get_in(options, ["capabilities", "flow_archive"]) == true
     assert is_map(get_in(options, ["capabilities", "flow_query"]))
     assert is_map(get_in(options, ["capabilities", "response_codecs"]))
     assert Opcodes.fetch!("GOAWAY") == 0x000A

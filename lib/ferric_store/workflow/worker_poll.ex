@@ -1,11 +1,12 @@
 defmodule FerricStore.Workflow.WorkerPoll do
   @moduledoc false
   # What a workflow worker claims in one round. Each state has its turn, so that a busy
-  # one cannot starve the rest. When none has work and `:block_ms` is given, one claim
-  # waits at the server for all of them, so that no state waits for another one.
+  # one cannot starve the rest. When `:prefer_states` is active across multiple states,
+  # one multi-state claim lets the server rank preferred states first. When none has work
+  # and `:block_ms` is given, one claim waits at the server for all of them.
 
   alias FerricStore.Flow
-  alias FerricStore.Flow.{ClaimPreference, LoginKeeper, LoginSchedule, WorkerClaim}
+  alias FerricStore.Flow.{ClaimPreference, LoginKeeper, LoginSchedule, PoolKeeper, WorkerClaim}
   alias FerricStore.Workflow
 
   # A server looks at so many pairs of state and partition for one claim.
@@ -18,6 +19,29 @@ defmodule FerricStore.Workflow.WorkerPoll do
   def claims(%{states: [state]} = worker), do: [{state, fn -> claim(worker, [state], []) end}]
 
   def claims(%{states: states} = worker) do
+    if Keyword.has_key?(worker.claim_opts, :prefer_states) and "running" not in states do
+      prefer_states_claims(worker, states)
+    else
+      per_state_claims(worker, states)
+    end
+  end
+
+  defp prefer_states_claims(worker, states) do
+    asked = ask(worker)
+
+    case Keyword.get(asked, :prefer_states) do
+      nothing when nothing in [nil, []] ->
+        per_state_claims(
+          %{worker | claim_opts: Keyword.delete(worker.claim_opts, :prefer_states)},
+          states
+        )
+
+      _preferred ->
+        [{:all, fn -> claim_with_opts(worker, states, asked, []) end}]
+    end
+  end
+
+  defp per_state_claims(worker, states) do
     turns =
       Enum.map(states, fn state -> {state, fn -> claim(worker, [state], block_ms: nil) end} end)
 
@@ -36,7 +60,11 @@ defmodule FerricStore.Workflow.WorkerPoll do
   end
 
   defp claim(worker, states, changes) do
-    claim_opts = worker |> ask() |> Keyword.merge(changes) |> Keyword.reject(&none?/1)
+    claim_with_opts(worker, states, ask(worker), changes)
+  end
+
+  defp claim_with_opts(worker, states, asked, changes) do
+    claim_opts = asked |> Keyword.merge(changes) |> Keyword.reject(&none?/1)
     source = "#{worker.workflow.type}/#{Enum.join(states, ",")}"
 
     case WorkerClaim.run(claim_opts, source, &run(worker.workflow, states, &1)) do
@@ -57,6 +85,7 @@ defmodule FerricStore.Workflow.WorkerPoll do
     |> Keyword.put_new(:limit, worker.batch_size)
     |> Keyword.put(:include_state, true)
     |> ClaimPreference.ask()
+    |> PoolKeeper.apply_claim_opts(Map.get(worker, :pool_keeper))
   end
 
   defp run(workflow, [state], claim_opts), do: Workflow.claim(workflow, state, claim_opts)

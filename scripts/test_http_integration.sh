@@ -148,4 +148,5 @@ env FERRICSTORE_INTEGRATION=1 \
     test/ferric_store/client_integration_test.exs \
     test/ferric_store/worker_integration_test.exs \
     test/ferric_store/release_integration_test.exs \
-    test/ferric_store/temporary_login_integration_test.exs
+    test/ferric_store/temporary_login_integration_test.exs \
+    test/ferric_store/v0218_integration_test.exs

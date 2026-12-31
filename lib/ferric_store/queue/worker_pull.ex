@@ -20,6 +20,7 @@ defmodule FerricStore.Queue.WorkerPull do
     CompleteAndClaimFallback,
     LoginKeeper,
     LoginSchedule,
+    PoolKeeper,
     WorkerClaim,
     WorkerLog
   }
@@ -43,7 +44,10 @@ defmodule FerricStore.Queue.WorkerPull do
           {:claimed, [map()], list()} | :idle | {:retry, list()} | {:refused, Error.t(), list()}
   def run(state) do
     claim_opts =
-      state.claim_opts |> Keyword.put_new(:limit, state.batch_size) |> ClaimPreference.ask()
+      state.claim_opts
+      |> Keyword.put_new(:limit, state.batch_size)
+      |> ClaimPreference.ask()
+      |> PoolKeeper.apply_claim_opts(Map.get(state, :pool_keeper))
 
     case complete_and_claim(state, state.pending_complete, claim_opts) do
       {:ok, [_ | _] = jobs, pending} -> {:claimed, jobs, pending}

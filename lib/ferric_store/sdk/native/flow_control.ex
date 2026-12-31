@@ -87,6 +87,11 @@ defmodule FerricStore.SDK.Native.FlowControl do
           |> ConnectionEncoder.put_claim_preference(
             map_option(capabilities, :claim_preference) == true
           )
+          |> ConnectionEncoder.put_capabilities(%{
+            claim_state_preference: map_option(capabilities, :claim_state_preference) == true,
+            worker_heartbeat: map_option(capabilities, :worker_heartbeat) == true,
+            flow_archive: map_option(capabilities, :flow_archive) == true
+          })
           |> ConnectionEncoder.put_stream_xadd_mode(
             map_option(pipeline_modes, :stream_xadd_auto) == 34
           )

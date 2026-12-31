@@ -433,6 +433,8 @@ defmodule FerricStore.TemporaryLoginIntegrationTest do
 
     on_exit(fn -> FerricStore.close(leader_admin) end)
 
+    wait_for_cluster_format_level!(leader_admin, 4, 15_000)
+
     assert "OK" ==
              FerricStore.command(leader_admin, "ACL", [
                "SETUSER",
@@ -677,6 +679,28 @@ defmodule FerricStore.TemporaryLoginIntegrationTest do
 
       true ->
         flunk("3-node cluster did not elect a leader within timeout")
+    end
+  end
+
+  defp wait_for_cluster_format_level!(client, min_level, timeout_ms) do
+    deadline = System.monotonic_time(:millisecond) + timeout_ms
+    do_wait_format_level(client, min_level, deadline)
+  end
+
+  defp do_wait_format_level(client, min_level, deadline) do
+    case FerricStore.command(client, "CLUSTER.UPGRADE", ["STATUS"]) do
+      %{"active" => active} when is_integer(active) and active >= min_level ->
+        :ok
+
+      _other ->
+        _ = FerricStore.command(client, "CLUSTER.UPGRADE", ["FINALIZE"])
+
+        if System.monotonic_time(:millisecond) < deadline do
+          Process.sleep(100)
+          do_wait_format_level(client, min_level, deadline)
+        else
+          flunk("3-node cluster did not reach format level #{min_level} within timeout")
+        end
     end
   end
 end
