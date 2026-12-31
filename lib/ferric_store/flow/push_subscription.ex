@@ -43,16 +43,27 @@ defmodule FerricStore.Flow.PushSubscription do
 
   The struct is the state of the process, and is only of use in a debugger: `:conn` and
   `:conn_ref` are its connection, `:subscription_id`, `:type`, `:initial_credits`,
-  `:max_batch`, and `:codec` its options, `:draining_sub_ids` and `:draining_credit_skip`
-  track superseded subscriptions during resubscription so in-flight jobs are never
-  dropped, `:queue` the jobs that nobody received yet, `:waiters` the callers of `recv/2`,
-  `:closed` and `:terminal_error` whether and why it ended.
+  `:max_batch`, and `:codec` its options, `:active_credits` the remaining credits tracked on
+  the active subscription, `:draining` a map of superseded subscription ids to their
+  remaining credits still draining before unsubscribe, `:unsubscribing` in-flight async
+  unsubscribes awaiting confirmation, `:max_draining` the cap on concurrent draining
+  subscriptions, `:pending_resubscribe` a deferred preference switch waiting for a draining
+  slot or zero active credits, `:queue` the jobs that nobody received yet, `:waiters` the
+  callers of `recv/2`, `:closed` and `:terminal_error` whether and why it ended.
   """
 
   use GenServer
 
   alias FerricStore.Codec.Raw
-  alias FerricStore.Flow.{ArgumentValidator, PushConnection, PushDelivery, PushOptions}
+
+  alias FerricStore.Flow.{
+    ArgumentValidator,
+    PushConnection,
+    PushDelivery,
+    PushOptions,
+    PushResubscribe
+  }
+
   alias FerricStore.Protocol.FlowPushCodec
   alias FerricStore.SDK.Native.Connection
 
@@ -67,8 +78,11 @@ defmodule FerricStore.Flow.PushSubscription do
     :initial_credits,
     :max_batch,
     :codec,
-    draining_sub_ids: MapSet.new(),
-    draining_credit_skip: 0,
+    active_credits: 0,
+    draining: %{},
+    unsubscribing: %{},
+    max_draining: 16,
+    pending_resubscribe: nil,
     queue: :queue.new(),
     waiters: [],
     closed: false,
@@ -100,6 +114,8 @@ defmodule FerricStore.Flow.PushSubscription do
       given.
     * `:subscription_id` - a number for this subscription on its connection, `1` unless
       given; leave it out.
+    * `:max_draining_subscriptions` - maximum superseded subscriptions kept open while
+      draining remaining credits after `resubscribe/3`, `1..48`, `16` unless given.
     * `:timeout` - milliseconds for connecting and subscribing, `5_000` unless given.
 
   Returns `{:ok, subscription}`, or `{:error, reason}`:
@@ -177,11 +193,20 @@ defmodule FerricStore.Flow.PushSubscription do
 
   @doc """
   Replaces the active subscription with new claim options (for example updated
-  `:prefer_partitions` or `:prefer_states`), subscribing the replacement **first** and
-  unsubscribing the previous subscription **second**.
+  `:prefer_partitions` or `:prefer_states`).
 
-  Flows already pushed on the previous subscription stay leased and continue to be
-  delivered via `recv/2` so nothing is dropped.
+  The replacement subscription opens with `0` initial credits and receives all subsequent
+  `grant_credits/3` calls, so total leased Flows never exceed the subscription's credit
+  budget. Any previous subscription that still holds remaining credits stays open until
+  those credits are consumed and is only unsubscribed once its remaining credits reach `0`
+  (or immediately if it already held `0` credits).
+
+  Preferences are advisory: until the previous subscription's remaining credits are
+  consumed, up to that many Flows may still arrive under the previous preference. Keeping
+  the previous subscription open while its credits drain prevents dropping or leaking
+  leased Flows. If the draining cap (`:max_draining_subscriptions`) is reached while the
+  active subscription still holds credits, the switch is deferred and applied automatically
+  as soon as a draining slot frees up or active credits reach `0`.
 
   ## Examples
 
@@ -277,6 +302,7 @@ defmodule FerricStore.Flow.PushSubscription do
     with :ok <- ArgumentValidator.validate(:open_push_subscription, :type, type),
          {:ok, claim} <- PushOptions.build_claim_payload(type, opts),
          {:ok, sub_id, credits, max_batch} <- PushOptions.subscription_params(opts),
+         {:ok, max_draining} <- PushOptions.max_draining(opts),
          {:ok, conn, _endpoint} <- PushConnection.open(target, self(), opts) do
       case subscribe(conn, sub_id, credits, max_batch, claim, timeout) do
         :ok ->
@@ -287,7 +313,9 @@ defmodule FerricStore.Flow.PushSubscription do
              subscription_id: sub_id,
              type: type,
              initial_credits: credits,
+             active_credits: credits,
              max_batch: max_batch,
+             max_draining: max_draining,
              codec: Keyword.get(opts, :codec, Raw)
            }}
 
@@ -332,13 +360,13 @@ defmodule FerricStore.Flow.PushSubscription do
       do: {:reply, {:error, state.terminal_error || :closed}, state}
 
   def handle_call({:grant_credits, credits, no_reply, timeout}, _from, state),
-    do: PushDelivery.grant_credits(state, credits, no_reply, timeout)
+    do: PushResubscribe.grant_credits(state, credits, no_reply, timeout)
 
   def handle_call({:resubscribe, _claim_opts, _timeout}, _from, %{closed: true} = state),
     do: {:reply, {:error, state.terminal_error || :closed}, state}
 
   def handle_call({:resubscribe, claim_opts, timeout}, _from, state),
-    do: PushDelivery.resubscribe(state, claim_opts, timeout)
+    do: PushResubscribe.resubscribe(state, claim_opts, timeout)
 
   def handle_call({:close, timeout}, _from, state),
     do: {:stop, :normal, :ok, shutdown_connection(state, timeout)}
@@ -368,8 +396,14 @@ defmodule FerricStore.Flow.PushSubscription do
          {:terminated, sub_id, _status, _message}},
         %{conn: conn} = state
       ) do
-    {:noreply, %{state | draining_sub_ids: MapSet.delete(state.draining_sub_ids, sub_id)}}
+    {:noreply, PushResubscribe.handle_draining_terminated(state, sub_id)}
   end
+
+  def handle_info({:ferricstore_connection_response, conn, tag, _result}, %{conn: conn} = state),
+    do: {:noreply, PushResubscribe.unsubscribe_completed(state, tag)}
+
+  def handle_info(:apply_pending_resubscribe, state),
+    do: {:noreply, PushResubscribe.apply_pending(state)}
 
   def handle_info({:recv_timeout, token}, state),
     do: {:noreply, PushDelivery.expire(state, token)}

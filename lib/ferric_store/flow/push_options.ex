@@ -45,6 +45,9 @@ defmodule FerricStore.Flow.PushOptions do
   defp validate_worker(worker) when is_binary(worker) and worker != "", do: :ok
   defp validate_worker(worker), do: {:error, {:invalid_flow_option, :worker, worker}}
 
+  @default_max_draining 16
+  @max_draining_limit 48
+
   @spec subscription_params(keyword()) ::
           {:ok, pos_integer(), non_neg_integer(), pos_integer()} | {:error, term()}
   def subscription_params(opts) do
@@ -58,6 +61,15 @@ defmodule FerricStore.Flow.PushOptions do
     else
       {:error, {:invalid_push_subscription_params, {sub_id, initial_credits, max_batch}}}
     end
+  end
+
+  @spec max_draining(keyword()) :: {:ok, pos_integer()} | {:error, term()}
+  def max_draining(opts) do
+    value = Keyword.get(opts, :max_draining_subscriptions, @default_max_draining)
+
+    if is_integer(value) and value in 1..@max_draining_limit,
+      do: {:ok, value},
+      else: {:error, {:invalid_option, :max_draining_subscriptions, value}}
   end
 
   @spec decode_rows(list(), module()) :: list() | {:error, FerricStore.Error.t()}

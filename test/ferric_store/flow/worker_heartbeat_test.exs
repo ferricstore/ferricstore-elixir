@@ -4,7 +4,7 @@ defmodule FerricStore.Flow.WorkerHeartbeatTest do
   use ExUnit.Case, async: true
 
   alias FerricStore.{Flow, FlowRouting, Protocol, Queue, Workflow}
-  alias FerricStore.Flow.{PoolKeeper, Workers}
+  alias FerricStore.Flow.{PoolKeeper, PoolKeeperConfig, Workers}
   alias FerricStore.Queue.Worker, as: QueueWorker
   alias FerricStore.Test.NativeServer
   alias FerricStore.Transport.CapabilityErrors
@@ -352,7 +352,7 @@ defmodule FerricStore.Flow.WorkerHeartbeatTest do
       assert_receive :leave_received, 1_000
     end
 
-    test "push worker subscribes new subscription FIRST, unsubscribes old SECOND, and never drops old-sub jobs" do
+    test "push worker opens replacement with 0 credits, delays old unsubscribe until credits drain, and never drops old-sub jobs" do
       {:ok, beats} =
         Agent.start_link(fn ->
           [
@@ -378,11 +378,11 @@ defmodule FerricStore.Flow.WorkerHeartbeatTest do
             end)
 
           %{opcode: @subscribe, payload: body, socket: socket} ->
-            <<0xA1, sub_id::64, _rest::binary>> = body
-            Agent.update(sub_events, &(&1 ++ [{:subscribe, sub_id, body}]))
+            <<0xA1, sub_id::64, credits::32, _rest::binary>> = body
+            Agent.update(sub_events, &(&1 ++ [{:subscribe, sub_id, credits, body}]))
 
             if sub_id == 1 do
-              # Push a job on sub_id 1 right after subscribe 1
+              # Push 1 of the 2 initial credits on sub_id 1; 1 credit stays open on sub 1.
               spawn(fn ->
                 Process.sleep(20)
                 :gen_tcp.send(socket, push_batch_frame(1, [["job-old-1", "p-a", "l1", 1]]))
@@ -390,17 +390,27 @@ defmodule FerricStore.Flow.WorkerHeartbeatTest do
             end
 
             if sub_id == 2 do
-              # Push BOTH a late in-flight job on old sub_id 1 AND a new job on sub_id 2!
+              # Sub 1 had initial_credits=2, received job-old-1 (-1) and got +1 granted before
+              # resubscribe, so sub 1 entered draining with 2 remaining credits. Sending 2 jobs on
+              # sub 1 drains its credits to 0 and triggers UNSUBSCRIBE(1).
               spawn(fn ->
-                :gen_tcp.send(socket, push_batch_frame(1, [["job-old-inflight", "p-a", "l2", 2]]))
-                Process.sleep(30)
-                :gen_tcp.send(socket, push_batch_frame(2, [["job-new-1", "p-b", "l3", 3]]))
+                :gen_tcp.send(
+                  socket,
+                  push_batch_frame(1, [
+                    ["job-old-inflight-1", "p-a", "l2", 2],
+                    ["job-old-inflight-2", "p-a", "l3", 3]
+                  ])
+                )
+
+                Process.sleep(40)
+                :gen_tcp.send(socket, push_batch_frame(2, [["job-new-1", "p-b", "l4", 4]]))
               end)
             end
 
             "OK"
 
-          %{opcode: 0x025E} ->
+          %{opcode: 0x025E, payload: <<0xA2, sub_id::64, granted::32>>} ->
+            Agent.update(sub_events, &(&1 ++ [{:credit, sub_id, granted}]))
             :noreply
 
           %{opcode: @unsubscribe, payload: <<0xA3, sub_id::64>>} ->
@@ -425,6 +435,7 @@ defmodule FerricStore.Flow.WorkerHeartbeatTest do
            target: url,
            mode: :push,
            batch_size: 4,
+           initial_credits: 2,
            claim_opts: [partition_key: :any, payload: false, include_record: false],
            worker_pool: [
              pool: "render",
@@ -439,20 +450,27 @@ defmodule FerricStore.Flow.WorkerHeartbeatTest do
         )
 
       assert_receive {:handled, "job-old-1"}, 2_000
-      assert_receive {:handled, "job-old-inflight"}, 2_000
+      assert_receive {:handled, "job-old-inflight-1"}, 2_000
+      assert_receive {:handled, "job-old-inflight-2"}, 2_000
       assert_receive {:handled, "job-new-1"}, 2_000
 
-      # Verify exact wire ordering: subscribe(1) -> subscribe(2) -> unsubscribe(1)!
-      events = Agent.get(sub_events, & &1)
+      eventually(fn ->
+        events = Agent.get(sub_events, & &1)
 
-      assert [
-               {:subscribe, 1, body1},
-               {:subscribe, 2, body2},
-               {:unsubscribe, 1}
-             ] = events
+        assert {:subscribe, 1, 2, body1} =
+                 Enum.find(events, &match?({:subscribe, 1, _, _}, &1))
 
-      assert String.ends_with?(body1, <<1::32, 3::32, "p-a">>)
-      assert String.ends_with?(body2, <<1::32, 3::32, "p-b">>)
+        assert {:subscribe, 2, 0, body2} =
+                 Enum.find(events, &match?({:subscribe, 2, _, _}, &1))
+
+        assert String.ends_with?(body1, <<1::32, 3::32, "p-a">>)
+        assert String.ends_with?(body2, <<1::32, 3::32, "p-b">>)
+
+        sub2_idx = Enum.find_index(events, &match?({:subscribe, 2, 0, _}, &1))
+        unsub1_idx = Enum.find_index(events, &(&1 == {:unsubscribe, 1}))
+        assert is_integer(unsub1_idx) and unsub1_idx > sub2_idx
+        assert {:credit, 2, 2} in events
+      end)
 
       # Clean drain releases/completes first, then leaves pool
       assert {:ok, %{released: 0, timed_out: false}} = QueueWorker.drain(worker)
@@ -537,6 +555,146 @@ defmodule FerricStore.Flow.WorkerHeartbeatTest do
 
       assert Enum.find_index(events, &(&1 == :completed)) <
                Enum.find_index(events, &(&1 == :left))
+    end
+  end
+
+  describe "PoolKeeperConfig naming and PoolKeeper settling/error resilience" do
+    test "generates cryptographically random UTF-8-safe names unless explicit worker is given" do
+      names = for _ <- 1..20, do: PoolKeeperConfig.unique_worker_name("render")
+      assert length(Enum.uniq(names)) == 20
+
+      for name <- names do
+        assert Regex.match?(~r/\Arender:[0-9a-f]{16}\z/, name)
+        refute name =~ "nonode@nohost"
+        assert byte_size(name) <= 256
+      end
+
+      assert Regex.match?(
+               ~r/\Aelixir-worker:[0-9a-f]{16}\z/,
+               PoolKeeperConfig.unique_worker_name("")
+             )
+
+      assert Regex.match?(
+               ~r/\Aelixir-worker:[0-9a-f]{16}\z/,
+               PoolKeeperConfig.unique_worker_name(nil)
+             )
+
+      # Multibyte UTF-8 prefixes (2-byte, 3-byte, 4-byte codepoints) never split a codepoint
+      for prefix <- [
+            String.duplicate("é", 150),
+            String.duplicate("日", 100),
+            String.duplicate("🚀", 80),
+            "a" <> String.duplicate("é", 140),
+            String.duplicate("x", 300)
+          ] do
+        generated = PoolKeeperConfig.unique_worker_name(prefix)
+        assert String.valid?(generated), "invalid UTF-8 produced: #{inspect(generated)}"
+        assert byte_size(generated) <= 256
+        assert Regex.match?(~r/:[0-9a-f]{16}\z/, generated)
+      end
+
+      # Explicit worker in worker_pool is used verbatim; invalid explicit worker is rejected
+      assert {:ok, %{worker: "explicit-gpu-7"}} =
+               PoolKeeperConfig.parse(self(), self(), "render", [],
+                 pool: "p",
+                 worker: "explicit-gpu-7",
+                 partition_keys: ["k1"]
+               )
+
+      assert {:error, {:invalid_option, :worker_pool, {:invalid_worker, ""}}} =
+               PoolKeeperConfig.parse(self(), self(), "render", [],
+                 pool: "p",
+                 worker: "",
+                 partition_keys: ["k1"]
+               )
+
+      assert {:error, {:invalid_option, :worker_pool, {:invalid_worker, false}}} =
+               PoolKeeperConfig.parse(self(), self(), "render", [],
+                 pool: "p",
+                 worker: false,
+                 partition_keys: ["k1"]
+               )
+    end
+
+    @tag capture_log: true
+    test "PoolKeeper adopts settling: true when current assigned is [] even after an earlier [] and survives unexpected heartbeat exits" do
+      {:ok, seq} =
+        Agent.start_link(fn ->
+          [
+            # 1. initial: assigned ["p-1"]
+            {:ok,
+             %{
+               "assigned_partitions" => ["p-1"],
+               "epoch" => 1,
+               "settling" => false,
+               "workers" => 1
+             }},
+            # 2. periodic: settling=false assigns [] (e.g., all partitions moved away)
+            {:ok,
+             %{
+               "assigned_partitions" => [],
+               "epoch" => 2,
+               "settling" => false,
+               "workers" => 2
+             }},
+            # 3. periodic: settling=true while current is [] MUST adopt ["p-2"]!
+            {:ok,
+             %{
+               "assigned_partitions" => ["p-2"],
+               "epoch" => 3,
+               "settling" => true,
+               "workers" => 2
+             }},
+            # 4. periodic: unexpected malformed reply / error must not crash PoolKeeper!
+            {:reply, "ERR transient surprise", status: 1}
+          ]
+        end)
+
+      %{client: client} =
+        start_client(startup(true), fn
+          %{opcode: @heartbeat_op} ->
+            case Agent.get_and_update(seq, fn
+                   [last] -> {last, [last]}
+                   [head | tail] -> {head, tail}
+                 end) do
+              {:ok, reply} -> reply
+              {:reply, msg, opts} -> {:reply, msg, opts}
+            end
+
+          _other ->
+            "OK"
+        end)
+
+      {:ok, {keeper_pid, _table} = handle} =
+        PoolKeeper.maybe_start_link(
+          client,
+          self(),
+          "w",
+          [],
+          worker_pool: [pool: "p", partition_keys: ["p-1", "p-2"], ttl_ms: 1_000]
+        )
+
+      assert PoolKeeper.assigned_partitions(handle) == ["p-1"]
+
+      assert_receive {:ferricstore_pool_assignment, []}, 1_500
+      assert PoolKeeper.assigned_partitions(handle) == []
+
+      assert_receive {:ferricstore_pool_assignment, ["p-2"]}, 1_500
+      assert PoolKeeper.assigned_partitions(handle) == ["p-2"]
+
+      # Survives error on beat #4 and keeps ["p-2"]
+      Process.sleep(450)
+      assert Process.alive?(keeper_pid)
+      assert PoolKeeper.assigned_partitions(handle) == ["p-2"]
+
+      # Survives an exit when client dies during a periodic heartbeat!
+      FerricStore.close(client)
+      send(keeper_pid, :heartbeat)
+      Process.sleep(100)
+      assert Process.alive?(keeper_pid)
+      assert PoolKeeper.assigned_partitions(handle) == ["p-2"]
+
+      PoolKeeper.leave_and_stop(handle)
     end
   end
 

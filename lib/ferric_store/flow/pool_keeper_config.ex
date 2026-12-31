@@ -33,7 +33,7 @@ defmodule FerricStore.Flow.PoolKeeperConfig do
   defp validate_keyword(opts), do: {:error, {:invalid_option, :worker_pool, opts}}
 
   defp validate(client, worker_pid, default_worker, claim_opts, opts) do
-    worker = Keyword.get(opts, :worker) || unique_worker_name(default_worker)
+    worker = resolve_worker_name(opts, default_worker)
 
     with :ok <- check_supported_keys(opts),
          {:ok, pool} <- check_name(:invalid_pool, Keyword.get(opts, :pool)),
@@ -86,12 +86,48 @@ defmodule FerricStore.Flow.PoolKeeperConfig do
       else: {:error, {:invalid_option, :worker_pool, :invalid_timeout}}
   end
 
-  defp unique_worker_name(base) do
-    suffix = ":#{node()}:#{System.unique_integer([:positive, :monotonic])}"
-    prefix = if is_binary(base) and base != "", do: base, else: "elixir-worker"
-    max_prefix = max(1, @max_name_bytes - byte_size(suffix))
-    binary_part(prefix, 0, min(byte_size(prefix), max_prefix)) <> suffix
+  defp resolve_worker_name(opts, default_worker) do
+    case Keyword.fetch(opts, :worker) do
+      {:ok, nil} -> unique_worker_name(default_worker)
+      {:ok, explicit} -> explicit
+      :error -> unique_worker_name(default_worker)
+    end
   end
+
+  @doc false
+  @spec unique_worker_name(term()) :: binary()
+  def unique_worker_name(base) do
+    suffix = ":" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+    prefix = if is_binary(base) and base != "", do: base, else: "elixir-worker"
+    max_prefix = @max_name_bytes - byte_size(suffix)
+
+    truncated =
+      case truncate_utf8(prefix, max_prefix) do
+        "" -> "elixir-worker"
+        value -> value
+      end
+
+    truncated <> suffix
+  end
+
+  defp truncate_utf8(binary, max_bytes) when byte_size(binary) <= max_bytes do
+    if String.valid?(binary), do: binary, else: do_truncate_utf8(binary, max_bytes, <<>>)
+  end
+
+  defp truncate_utf8(binary, max_bytes), do: do_truncate_utf8(binary, max_bytes, <<>>)
+
+  defp do_truncate_utf8(<<char::utf8, rest::binary>>, remaining, acc) do
+    char_bin = <<char::utf8>>
+    size = byte_size(char_bin)
+
+    if size <= remaining do
+      do_truncate_utf8(rest, remaining - size, <<acc::binary, char_bin::binary>>)
+    else
+      acc
+    end
+  end
+
+  defp do_truncate_utf8(_rest, _remaining, acc), do: acc
 
   defp valid_name?(value), do: is_binary(value) and byte_size(value) in 1..@max_name_bytes
 
