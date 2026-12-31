@@ -6,7 +6,7 @@ defmodule FerricStore.Queue.WorkerJobs do
   # the worker to complete together.
 
   alias FerricStore.{FailureFormatter, Queue, Types}
-  alias FerricStore.Flow.WorkerLog
+  alias FerricStore.Flow.{WorkerBackpressure, WorkerLog}
   alias FerricStore.Queue.{WorkerBatch, WorkerDrain, WorkerPush}
 
   @spec run(map(), [map()]) :: {[tuple()], WorkerDrain.t() | nil}
@@ -32,8 +32,9 @@ defmodule FerricStore.Queue.WorkerJobs do
   @doc "Completes the jobs whose handlers are done, and logs those that the server refused."
   @spec complete(map(), [tuple()]) :: term()
   def complete(state, completed) do
-    state.queue
-    |> Queue.complete_many(completed, state.complete_opts)
+    WorkerBackpressure.retry(fn ->
+      Queue.complete_many(state.queue, completed, state.complete_opts)
+    end)
     |> WorkerLog.all_settled(completed)
   end
 
@@ -79,12 +80,16 @@ defmodule FerricStore.Queue.WorkerJobs do
   defp settle(_queue, {:ok, job}), do: [WorkerDrain.lease(job)]
 
   defp settle(queue, {:fail, job, reason}) do
-    queue |> Queue.fail(job, error: reason) |> WorkerLog.settled(Types.get(job, :id))
+    WorkerBackpressure.retry(fn -> Queue.fail(queue, job, error: reason) end)
+    |> WorkerLog.settled(Types.get(job, :id))
+
     []
   end
 
   defp settle(queue, {:release, job, opts}) do
-    queue |> Queue.release(job, opts) |> WorkerLog.settled(Types.get(job, :id))
+    WorkerBackpressure.retry(fn -> Queue.release(queue, job, opts) end)
+    |> WorkerLog.settled(Types.get(job, :id))
+
     []
   end
 end

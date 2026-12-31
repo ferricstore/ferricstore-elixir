@@ -26,6 +26,8 @@
     `NOPERM`): workers stop claiming immediately, release unstarted jobs, finish running handlers,
     invoke `:on_login_expiring` at most once, and exit cleanly. Native reconnects always re-run
     `AUTH` and stop without spinning on revoked credentials.
+  - Worker settlements and drain releases now briefly retry local `:client_backpressure` so
+    background login or lease renewals on concurrency-1 HTTP/1.1 clients cannot drop a job outcome.
 - **Changed:** Targeted the Rust `ferricstore2` workflow server exclusively (`~> 0.2.17`),
   updating `FerricStore.Compatibility` (`minimum_server_version/0` -> `"0.2.17"`,
   `server_version_requirement/0` -> `"~> 0.2.17"`), documentation, package metadata, and CI/release

@@ -13,7 +13,7 @@ defmodule FerricStore.Queue.WorkerDrain do
   # sends it to itself again when all is handed back, and ends with it.
 
   alias FerricStore.{Flow, LoginExpiringEvent, RequestLimits}
-  alias FerricStore.Flow.{LeaseKeeper, LoginKeeper}
+  alias FerricStore.Flow.{LeaseKeeper, LoginKeeper, WorkerBackpressure}
 
   @default_timeout 25_000
   @max_timeout 4_294_967_295
@@ -179,12 +179,16 @@ defmodule FerricStore.Queue.WorkerDrain do
     jobs
     |> Enum.map(&lease/1)
     |> Enum.chunk_every(@max_items)
-    |> Enum.reduce(drain, fn items, drain ->
-      case Flow.release_many(client, items, independent: true, reason: drain.reason) do
-        answers when is_list(answers) -> Enum.reduce(answers, drain, &count/2)
-        {:error, error} -> keep_error(drain, error)
-      end
-    end)
+    |> Enum.reduce(drain, &release_batch(client, &1, &2))
+  end
+
+  defp release_batch(client, items, drain) do
+    case WorkerBackpressure.retry(fn ->
+           Flow.release_many(client, items, independent: true, reason: drain.reason)
+         end) do
+      answers when is_list(answers) -> Enum.reduce(answers, drain, &count/2)
+      {:error, error} -> keep_error(drain, error)
+    end
   end
 
   @spec keep_error(t(), term()) :: t()
