@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+## 0.24.0 - 2026-12-31
+
+- Added the temporary logins client API (`ACL ISSUE`, `ACL RENEW`, `ACL REVOKE`, `ACL ISSUED`)
+  for `ferricstore2` `v0.2.17`:
+  - Typed functions on `FerricStore` (`issue_temporary_login/2`, `renew_temporary_login/4`,
+    `revoke_temporary_logins/3`, `list_temporary_logins/2`), `FerricStore.SDK`, and
+    `FerricStore.ACL.TemporaryLogins` (`issue/2`, `renew/4`, `revoke/3`, `list/2`), with
+    client-side input validation and clear, non-retryable errors for older servers and unfinalized
+    cluster upgrades.
+  - Typed structs `FerricStore.TemporaryLogin` (redacting `:password` in `Inspect` and
+    `String.Chars` so credentials do not leak into logs or errors),
+    `FerricStore.TemporaryLoginRenewal`, `FerricStore.IssuedTemporaryLogin`, and
+    `FerricStore.LoginExpiringEvent`.
+- Added automatic zero-config worker self-renewal for temporary logins in
+  `FerricStore.Queue.Worker` (both pull and push modes) and `FerricStore.Workflow.Worker`:
+  - Automatically renews short-lived worker logins up to their `max_expires_at_ms` ceiling using
+    clock-skew-safe monotonic scheduling (calibrated from renewal hints, HTTP `Date` headers, and
+    Flow claim lease timestamps) with jitter and exponential retry backoff; unauthenticated and
+    `"default"` clients send zero extra commands.
+  - Added the optional `:on_login_expiring` worker callback and graceful drain on
+    `max_expires_at_ms` or active revocation (`WRONGPASS`, `NOAUTH`, `ERR no temporary login`,
+    `NOPERM`): workers stop claiming immediately, release unstarted jobs, finish running handlers,
+    invoke `:on_login_expiring` at most once, and exit cleanly. Native reconnects always re-run
+    `AUTH` and stop without spinning on revoked credentials.
+- **Changed:** Targeted the Rust `ferricstore2` workflow server exclusively (`~> 0.2.17`),
+  updating `FerricStore.Compatibility` (`minimum_server_version/0` -> `"0.2.17"`,
+  `server_version_requirement/0` -> `"~> 0.2.17"`), documentation, package metadata, and CI/release
+  integration suites to run directly against the pinned `ferricstore2` `v0.2.17` binary over native
+  TCP, embedded node, and authenticated TLS HTTP/1.1 while retaining existing public client APIs for
+  compatibility.
+- Updated `mint` in `mix.lock` from `1.12.1` to `1.12.2` to pick up the security update.
+
 ## 0.23.0 - 2026-12-27
 
 - Added `mix ferricstore.check`, which finds mistakes in workflow code before it runs: a state
