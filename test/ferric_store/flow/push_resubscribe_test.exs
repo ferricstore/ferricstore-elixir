@@ -7,6 +7,7 @@ defmodule FerricStore.Flow.PushResubscribeTest do
   alias FerricStore.{Flow, Protocol}
   alias FerricStore.Flow.PushSubscription
   alias FerricStore.Test.NativeServer
+  import ExUnit.CaptureLog
 
   @subscribe 0x025D
   @credit 0x025E
@@ -347,7 +348,310 @@ defmodule FerricStore.Flow.PushResubscribeTest do
     assert Enum.map(drained, & &1["id"]) == ["old-queued", "new-queued"]
   end
 
-  defp start_server(events) do
+  test "timed-out replacement SUBSCRIBE advances monotonic id, sends best-effort UNSUBSCRIBE, and allows later switches" do
+    {:ok, events} = Agent.start_link(fn -> [] end)
+
+    %{url: url} =
+      start_custom_server(events, fn
+        %{opcode: @subscribe, payload: <<0xA1, sub_id::64, credits::32, _rest::binary>>}
+        when sub_id in [2, 4] ->
+          Agent.update(events, &(&1 ++ [{:subscribe, sub_id, credits}]))
+
+          # Reply late (140ms) after the caller's 100ms timeout, within the 100ms grace period.
+          {:reply_after, 140, "OK"}
+
+        %{opcode: @subscribe, payload: <<0xA1, sub_id::64, credits::32, _rest::binary>>} ->
+          Agent.update(events, &(&1 ++ [{:subscribe, sub_id, credits}]))
+          "OK"
+      end)
+
+    {:ok, sub} =
+      Flow.open_push_subscription(url, "render",
+        worker: "w1",
+        partition_key: :any,
+        prefer_partitions: ["p-1"],
+        initial_credits: 1,
+        max_batch: 1
+      )
+
+    # First switch (sub_id=2) times out -> must keep sub 1 active, advance next_subscription_id to 3,
+    # and dispatch best-effort async UNSUBSCRIBE(2).
+    assert {:error, :timeout} =
+             PushSubscription.resubscribe(
+               sub,
+               [worker: "w1", partition_key: :any, prefer_partitions: ["p-2"]],
+               timeout: 100
+             )
+
+    st_after_timeout = :sys.get_state(sub)
+    assert st_after_timeout.subscription_id == 1
+    assert st_after_timeout.next_subscription_id == 3
+
+    eventually(fn ->
+      assert {:unsubscribe, 2} in Agent.get(events, & &1)
+    end)
+
+    # Next switch MUST use sub_id=3 (never reuse 2) and succeed!
+    assert :ok =
+             PushSubscription.resubscribe(
+               sub,
+               [worker: "w1", partition_key: :any, prefer_partitions: ["p-2"]],
+               timeout: 2_000
+             )
+
+    st_after_ok = :sys.get_state(sub)
+    assert st_after_ok.subscription_id == 3
+    assert st_after_ok.next_subscription_id == 4
+
+    # A second timeout (sub_id=4) also advances monotonically and cleans up with UNSUBSCRIBE(4).
+    assert {:error, :timeout} =
+             PushSubscription.resubscribe(
+               sub,
+               [worker: "w1", partition_key: :any, prefer_partitions: ["p-3"]],
+               timeout: 100
+             )
+
+    assert :sys.get_state(sub).subscription_id == 3
+    assert :sys.get_state(sub).next_subscription_id == 5
+
+    eventually(fn ->
+      assert {:unsubscribe, 4} in Agent.get(events, & &1)
+    end)
+
+    # Subsequent switch uses sub_id=5 and succeeds cleanly.
+    assert :ok =
+             PushSubscription.resubscribe(
+               sub,
+               [worker: "w1", partition_key: :any, prefer_partitions: ["p-3"]],
+               timeout: 2_000
+             )
+
+    assert :sys.get_state(sub).subscription_id == 5
+    assert :sys.get_state(sub).next_subscription_id == 6
+
+    subscribed_ids =
+      events
+      |> Agent.get(& &1)
+      |> Enum.filter(&match?({:subscribe, _, _}, &1))
+      |> Enum.map(&elem(&1, 1))
+
+    assert subscribed_ids == [1, 2, 3, 4, 5]
+    assert :ok = PushSubscription.close(sub)
+  end
+
+  test "definitive server refusal advances monotonic id and does NOT dispatch UNSUBSCRIBE" do
+    {:ok, events} = Agent.start_link(fn -> [] end)
+
+    %{url: url} =
+      start_custom_server(events, fn
+        %{opcode: @subscribe, payload: <<0xA1, 2::64, credits::32, _rest::binary>>} ->
+          Agent.update(events, &(&1 ++ [{:subscribe, 2, credits}]))
+
+          {:reply,
+           %{
+             "code" => "error",
+             "message" => "ERR too many active push subscriptions",
+             "retry_after_ms" => 0,
+             "retryable" => false,
+             "safe_to_retry" => false
+           }, status: 1}
+
+        %{opcode: @subscribe, payload: <<0xA1, 3::64, credits::32, _rest::binary>>} ->
+          Agent.update(events, &(&1 ++ [{:subscribe, 3, credits}]))
+          {:reply, "ERR busy", status: 4}
+
+        %{opcode: @subscribe, payload: <<0xA1, sub_id::64, credits::32, _rest::binary>>} ->
+          Agent.update(events, &(&1 ++ [{:subscribe, sub_id, credits}]))
+          "OK"
+      end)
+
+    {:ok, sub} =
+      Flow.open_push_subscription(url, "render",
+        worker: "w1",
+        partition_key: :any,
+        prefer_partitions: ["p-1"],
+        initial_credits: 1,
+        max_batch: 1
+      )
+
+    # Status 1 map refusal -> error returned, id 2 never reused, NO UNSUBSCRIBE(2) sent.
+    assert {:error, %{"message" => "ERR too many active push subscriptions"}} =
+             PushSubscription.resubscribe(sub,
+               worker: "w1",
+               partition_key: :any,
+               prefer_partitions: ["p-2"]
+             )
+
+    assert %{subscription_id: 1, next_subscription_id: 3} = :sys.get_state(sub)
+
+    # Status 4 (:busy) refusal -> error returned, id 3 never reused, NO UNSUBSCRIBE(3) sent.
+    assert {:error, {:busy, "ERR busy"}} =
+             PushSubscription.resubscribe(sub,
+               worker: "w1",
+               partition_key: :any,
+               prefer_partitions: ["p-2"]
+             )
+
+    assert %{subscription_id: 1, next_subscription_id: 4} = :sys.get_state(sub)
+
+    # Next attempt uses sub_id=4 and succeeds cleanly.
+    assert :ok =
+             PushSubscription.resubscribe(sub,
+               worker: "w1",
+               partition_key: :any,
+               prefer_partitions: ["p-2"]
+             )
+
+    assert %{subscription_id: 4, next_subscription_id: 5} = :sys.get_state(sub)
+    Process.sleep(50)
+
+    recorded = Agent.get(events, & &1)
+    refute {:unsubscribe, 2} in recorded
+    refute {:unsubscribe, 3} in recorded
+
+    assert :ok = PushSubscription.close(sub)
+  end
+
+  test "closed TCP connection during replacement SUBSCRIBE returns error without dispatching UNSUBSCRIBE" do
+    {:ok, events} = Agent.start_link(fn -> [] end)
+
+    %{url: url} =
+      start_custom_server(events, fn
+        %{opcode: @subscribe, payload: <<0xA1, 2::64, credits::32, _rest::binary>>} ->
+          Agent.update(events, &(&1 ++ [{:subscribe, 2, credits}]))
+          :close
+
+        %{opcode: @subscribe, payload: <<0xA1, sub_id::64, credits::32, _rest::binary>>} ->
+          Agent.update(events, &(&1 ++ [{:subscribe, sub_id, credits}]))
+          "OK"
+      end)
+
+    {:ok, sub} =
+      Flow.open_push_subscription(url, "render",
+        worker: "w1",
+        partition_key: :any,
+        prefer_partitions: ["p-1"],
+        initial_credits: 1,
+        max_batch: 1
+      )
+
+    assert {:error, _reason} =
+             PushSubscription.resubscribe(sub,
+               worker: "w1",
+               partition_key: :any,
+               prefer_partitions: ["p-2"]
+             )
+
+    Process.sleep(50)
+    refute {:unsubscribe, 2} in Agent.get(events, & &1)
+    assert :ok = PushSubscription.close(sub)
+  end
+
+  test "deferred resubscribe failure advances monotonic id, logs once per streak, and resets on success" do
+    {:ok, events} = Agent.start_link(fn -> [] end)
+    {:ok, mode} = Agent.start_link(fn -> :refuse_after_2 end)
+    unique_type = "deferred-fail-#{System.unique_integer([:positive])}"
+
+    %{url: url} =
+      start_custom_server(events, fn
+        %{opcode: @subscribe, payload: <<0xA1, sub_id::64, credits::32, _rest::binary>>} ->
+          Agent.update(events, &(&1 ++ [{:subscribe, sub_id, credits}]))
+
+          if Agent.get(mode, & &1) == :refuse_after_2 and sub_id >= 3 do
+            {:reply, "ERR too many active push subscriptions", status: 1}
+          else
+            "OK"
+          end
+      end)
+
+    {:ok, sub} =
+      Flow.open_push_subscription(url, unique_type,
+        worker: "w1",
+        partition_key: :any,
+        prefer_partitions: ["p-1"],
+        initial_credits: 2,
+        max_batch: 1,
+        max_draining_subscriptions: 1
+      )
+
+    assert_receive {:native_server_request, %{opcode: @subscribe, socket: socket}}, 2_000
+
+    # Fill the single draining slot with sub 1 (2 credits), active sub 2 gets 2 credits.
+    assert :ok =
+             PushSubscription.resubscribe(sub,
+               worker: "w1",
+               partition_key: :any,
+               prefer_partitions: ["p-2"]
+             )
+
+    assert :ok = PushSubscription.grant_credits(sub, 2, no_reply: false)
+
+    # First deferred switch (at cap) -> when sub 2 drains active credits to 0, sub 3 is refused.
+    log =
+      capture_log(fn ->
+        assert :ok =
+                 PushSubscription.resubscribe(sub,
+                   worker: "w1",
+                   partition_key: :any,
+                   prefer_partitions: ["p-3"]
+                 )
+
+        push_jobs(socket, 2, [["j1", "p-2", "l1", 1], ["j2", "p-2", "l2", 2]])
+        assert {:ok, [_, _]} = PushSubscription.recv(sub, 2_000)
+
+        eventually(fn ->
+          st = :sys.get_state(sub)
+          assert st.subscription_id == 2
+          assert st.next_subscription_id == 4
+          assert st.pending_resubscribe == nil
+          assert st.deferred_resubscribe_warned == true
+        end)
+
+        # Grant 1 credit to sub 2 so it again defers at cap, then drain it -> sub 4 refused too,
+        # must NOT emit a second warning during the same consecutive failure streak!
+        assert :ok = PushSubscription.grant_credits(sub, 1, no_reply: false)
+
+        assert :ok =
+                 PushSubscription.resubscribe(sub,
+                   worker: "w1",
+                   partition_key: :any,
+                   prefer_partitions: ["p-4"]
+                 )
+
+        push_jobs(socket, 2, [["j3", "p-2", "l3", 3]])
+        assert {:ok, [_]} = PushSubscription.recv(sub, 2_000)
+
+        eventually(fn ->
+          st = :sys.get_state(sub)
+          assert st.subscription_id == 2
+          assert st.next_subscription_id == 5
+          assert st.pending_resubscribe == nil
+        end)
+
+        # Allow switches again -> immediate switch to sub 5 succeeds and resets warned flag.
+        Agent.update(mode, fn _ -> :ok end)
+
+        assert :ok =
+                 PushSubscription.resubscribe(sub,
+                   worker: "w1",
+                   partition_key: :any,
+                   prefer_partitions: ["p-5"]
+                 )
+
+        assert %{subscription_id: 5, next_subscription_id: 6, deferred_resubscribe_warned: false} =
+                 :sys.get_state(sub)
+      end)
+
+    matches =
+      Regex.scan(~r/deferred push resubscribe failed for "#{Regex.escape(unique_type)}"/, log)
+
+    assert length(matches) == 1
+    assert :ok = PushSubscription.close(sub)
+  end
+
+  defp start_server(events), do: start_custom_server(events, nil)
+
+  defp start_custom_server(events, custom_subscribe_fun) do
     {:ok, port_holder} = Agent.start_link(fn -> nil end)
 
     startup =
@@ -360,7 +664,11 @@ defmodule FerricStore.Flow.PushResubscribeTest do
       |> put_in(["capabilities", "claim_state_preference"], true)
 
     response_fun = fn request ->
-      handle_server_request(request, startup, port_holder, events)
+      if request.opcode == @subscribe and is_function(custom_subscribe_fun, 1) do
+        custom_subscribe_fun.(request)
+      else
+        handle_server_request(request, startup, port_holder, events)
+      end
     end
 
     {:ok, server} = NativeServer.start_link(owner: self(), response_fun: response_fun)

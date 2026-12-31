@@ -10,7 +10,7 @@ defmodule FerricStore.Flow.PushPoolResubscribeIntegrationTest do
   use ExUnit.Case, async: false
 
   alias FerricStore.{Flow, Queue, SDK, Workflow}
-  alias FerricStore.Flow.{PushSubscription, Workers}
+  alias FerricStore.Flow.{PushConnection, PushOptions, PushSubscription, Workers}
   alias FerricStore.Queue.Worker, as: QueueWorker
   alias FerricStore.Workflow.Worker, as: WorkflowWorker
 
@@ -321,6 +321,214 @@ defmodule FerricStore.Flow.PushPoolResubscribeIntegrationTest do
     assert {:ok, %{count: 0}} = Workers.list(observer, pool)
   end
 
+  test "timed-out push resubscribe (SIGSTOP/SIGCONT) never reuses id, recovers on next 3 switches, and leaks 0 server slots",
+       %{suffix: suffix} do
+    %{url: isolated_url, os_pid: os_pid} = node = start_isolated_ferricstore2!(suffix)
+    on_exit(fn -> stop_isolated_ferricstore2(node) end)
+
+    type = "ex-timeout-sub-#{suffix}"
+
+    {:ok, sub} =
+      Flow.open_push_subscription(isolated_url, type,
+        worker: "timeout-w",
+        partition_key: :any,
+        initial_credits: 1,
+        max_batch: 1
+      )
+
+    on_exit(fn -> PushSubscription.close(sub) end)
+
+    switch = fn part, timeout_ms ->
+      PushSubscription.resubscribe(
+        sub,
+        [worker: "timeout-w", partition_key: :any, prefer_partitions: [part]],
+        timeout: timeout_ms
+      )
+    end
+
+    assert :ok = switch.("p-1", 2_000)
+
+    os_pid_str = Integer.to_string(os_pid)
+
+    result_while_stopped =
+      try do
+        {_, 0} = System.cmd("kill", ["-STOP", os_pid_str])
+        switch.("p-2", 400)
+      after
+        _ = System.cmd("kill", ["-CONT", os_pid_str], stderr_to_stdout: true)
+      end
+
+    assert result_while_stopped == {:error, :timeout}
+
+    # Wait briefly for late SUBSCRIBE reply and best-effort async UNSUBSCRIBE to finish.
+    Process.sleep(400)
+
+    # Next 3 switches must ALL succeed without "subscription_id is already active"!
+    for part <- ["p-2", "p-3", "p-0"] do
+      assert :ok = switch.(part, 2_000)
+    end
+
+    # Prove ZERO ghost subscription slots leaked on the connection:
+    # 1 active sub + 1 draining sub (sub 1 holding 1 credit) = 2 used of 64 max -> 62 free!
+    st = :sys.get_state(sub)
+
+    {:ok, filler_claim} =
+      PushOptions.build_claim_payload(type,
+        worker: "slot-check",
+        partition_key: :any,
+        max_batch: 1
+      )
+
+    filler_ids = for i <- 1..62, do: 10_000 + i
+
+    for id <- filler_ids do
+      assert :ok = PushConnection.subscribe(st.conn, id, 0, 1, filler_claim, 2_000)
+    end
+
+    assert {:error, %{"message" => overflow_msg}} =
+             PushConnection.subscribe(st.conn, 20_000, 0, 1, filler_claim, 2_000)
+
+    assert overflow_msg =~ "too many active push subscriptions"
+
+    for id <- filler_ids, do: PushConnection.unsubscribe(st.conn, id, 2_000)
+    assert :ok = PushSubscription.close(sub)
+  end
+
+  test "refused push pool switch retries once per heartbeat, logs once per streak, and switches once room opens up",
+       %{client: client, observer: observer, suffix: suffix} do
+    type = "ex-refused-pool-#{suffix}"
+    pool = "pool-refused-#{suffix}"
+    parts = ["p-0", "p-1", "p-2", "p-3"]
+
+    wait_until_settled(observer, pool, parts, 1_200)
+
+    handler_id = :"refused_warn_counter_#{System.unique_integer([:positive])}"
+    {:ok, warns} = Agent.start_link(fn -> [] end)
+
+    :ok =
+      :logger.add_handler(handler_id, __MODULE__, %{
+        config: %{agent: warns, needle: type}
+      })
+
+    on_exit(fn -> :logger.remove_handler(handler_id) end)
+
+    test_pid = self()
+    queue = Queue.new(client, type, lease_ms: 60_000)
+
+    {:ok, worker} =
+      QueueWorker.start_link(
+        queue: queue,
+        mode: :push,
+        target: @url,
+        initial_credits: 1,
+        batch_size: 1,
+        claim_opts: [partition_key: :any, payload: false, include_record: false, lease_ms: 60_000],
+        worker_pool: [pool: pool, worker: "w1", partition_keys: parts, ttl_ms: 1_200],
+        handler: fn job ->
+          send(test_pid, {:refused_job_done, job["id"]})
+          :ok
+        end
+      )
+
+    sub = :sys.get_state(worker).subscription
+    conn = :sys.get_state(sub).conn
+    id0 = :sys.get_state(sub).subscription_id
+
+    {:ok, filler_claim} =
+      PushOptions.build_claim_payload(type, worker: "filler", partition_key: :any, max_batch: 1)
+
+    filler_ids =
+      for i <- 1..63 do
+        id = 1_000 + i
+        assert :ok = PushConnection.subscribe(conn, id, 0, 1, filler_claim, 5_000)
+        id
+      end
+
+    # Keep a second worker registered in the pool so w1's assigned partitions change.
+    other_keeper =
+      spawn(fn ->
+        keep_worker_alive(observer, pool, "other", parts, 1_200)
+      end)
+
+    on_exit(fn ->
+      Process.exit(other_keeper, :kill)
+      Enum.each(filler_ids, &PushConnection.unsubscribe(conn, &1, 1_000))
+      if Process.alive?(worker), do: QueueWorker.stop(worker, 5_000)
+      _ = Workers.leave(observer, pool, "other")
+    end)
+
+    # Wait ~1.8s (~4-5 heartbeats at 400ms interval) while all 64 slots are occupied.
+    Process.sleep(1_800)
+
+    st_full = :sys.get_state(sub)
+    tries_while_full = st_full.next_subscription_id - (id0 + 1)
+    assert st_full.subscription_id == id0
+    assert tries_while_full in 2..8
+    assert length(Agent.get(warns, & &1)) == 1
+
+    # Old subscription must stay alive and keep serving jobs while switches are refused.
+    job_id = "#{type}-while-full"
+    assert "OK" == Flow.create(observer, job_id, type: type, partition_key: "p-0")
+    assert_receive {:refused_job_done, ^job_id}, 5_000
+    wait_until(fn -> :sys.get_state(sub).active_credits == 1 end, 2_000)
+
+    # Free 1 slot -> next heartbeat switches cleanly and resets warning flag!
+    [first_filler, second_filler | remaining_fillers] = filler_ids
+    :ok = PushConnection.unsubscribe(conn, first_filler, 5_000)
+
+    wait_until(
+      fn ->
+        :sys.get_state(sub).subscription_id != id0 and
+          :sys.get_state(worker).push_resubscribe_warned == false
+      end,
+      3_000
+    )
+
+    id1 = :sys.get_state(sub).subscription_id
+    assert id1 > id0
+    assert length(Agent.get(warns, & &1)) == 1
+
+    # Connection is now 64/64 again (id0 draining + id1 active + 62 fillers).
+    # Have "other" leave so assignment changes again -> must log a 2nd warning ONCE, then recover!
+    Process.exit(other_keeper, :kill)
+    {:ok, "OK"} = Workers.leave(observer, pool, "other")
+
+    Process.sleep(1_000)
+    assert :sys.get_state(sub).subscription_id == id1
+    assert length(Agent.get(warns, & &1)) == 2
+
+    :ok = PushConnection.unsubscribe(conn, second_filler, 5_000)
+
+    wait_until(
+      fn ->
+        :sys.get_state(sub).subscription_id > id1 and
+          :sys.get_state(worker).push_resubscribe_warned == false
+      end,
+      3_000
+    )
+
+    assert length(Agent.get(warns, & &1)) == 2
+
+    Enum.each(remaining_fillers, &PushConnection.unsubscribe(conn, &1, 2_000))
+    assert {:ok, %{released: 0, timed_out: false}} = QueueWorker.drain(worker, timeout: 10_000)
+    assert :ok = QueueWorker.stop(worker)
+  end
+
+  @doc false
+  def log(%{level: :warning, msg: msg}, %{config: %{agent: agent, needle: needle}}) do
+    text =
+      case msg do
+        {:string, s} -> IO.iodata_to_binary(s)
+        {:report, r} -> inspect(r)
+        {fmt, args} -> :io_lib.format(fmt, args) |> IO.iodata_to_binary()
+      end
+
+    if String.contains?(text, needle), do: Agent.update(agent, &(&1 ++ [text]))
+    :ok
+  end
+
+  def log(_event, _config), do: :ok
+
   defp switch_loop(sub, parts, index, count) do
     receive do
       :stop -> count
@@ -448,5 +656,93 @@ defmodule FerricStore.Flow.PushPoolResubscribeIntegrationTest do
       {:ok, info} = SDK.command_exec(observer, "FLOW.INFO", [type, "PARTITION", p])
       {running + info["running"], queued + info["queued"]}
     end)
+  end
+
+  defp keep_worker_alive(observer, pool, worker, parts, ttl_ms) do
+    _ = Workers.heartbeat(observer, pool, worker, parts, ttl_ms: ttl_ms)
+    Process.sleep(div(ttl_ms, 3))
+    keep_worker_alive(observer, pool, worker, parts, ttl_ms)
+  end
+
+  defp wait_until(fun, timeout_ms) do
+    deadline = System.monotonic_time(:millisecond) + timeout_ms
+    do_wait_until(fun, deadline)
+  end
+
+  defp do_wait_until(fun, deadline) do
+    if fun.() do
+      :ok
+    else
+      if System.monotonic_time(:millisecond) < deadline do
+        Process.sleep(50)
+        do_wait_until(fun, deadline)
+      else
+        flunk("condition not met before timeout")
+      end
+    end
+  end
+
+  defp resolve_ferricstore2_binary! do
+    case System.get_env("FERRICSTORE_BINARY") do
+      path when is_binary(path) and path != "" ->
+        path
+
+      _unset ->
+        {path, 0} = System.cmd("bash", ["scripts/ensure_ferricstore2.sh"])
+        String.trim(path)
+    end
+  end
+
+  defp start_isolated_ferricstore2!(suffix) do
+    bin = resolve_ferricstore2_binary!()
+    root = Path.join(System.tmp_dir!(), "ferricstore-elixir-sigstop-#{suffix}")
+    data_dir = Path.join(root, "data")
+    File.mkdir_p!(data_dir)
+
+    port =
+      Port.open({:spawn_executable, bin}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        {:line, 4096},
+        {:env, [{~c"FERRICSTORE_STOP_WITH_STDIN", ~c"true"}]},
+        args: ["--data-dir", data_dir, "--host", "127.0.0.1", "--port", "0"]
+      ])
+
+    {:os_pid, os_pid} = Port.info(port, :os_pid)
+    bound_port = await_ready_port!(port, 15_000, "")
+    %{port: port, os_pid: os_pid, root: root, url: "ferric://127.0.0.1:#{bound_port}"}
+  end
+
+  defp await_ready_port!(port, timeout_ms, acc) do
+    receive do
+      {^port, {:data, {:eol, line}}} ->
+        case Regex.run(~r/^READY .*port=(\d+)/, line) do
+          [_, bound_port] -> String.to_integer(bound_port)
+          nil -> await_ready_port!(port, timeout_ms, acc <> line <> "\n")
+        end
+
+      {^port, {:data, {:noeol, chunk}}} ->
+        await_ready_port!(port, timeout_ms, acc <> chunk)
+
+      {^port, {:exit_status, code}} ->
+        flunk("isolated ferricstore2 exited (#{code}) before READY:\n#{acc}")
+    after
+      timeout_ms ->
+        flunk("isolated ferricstore2 did not emit READY within #{timeout_ms}ms:\n#{acc}")
+    end
+  end
+
+  defp stop_isolated_ferricstore2(%{port: port, os_pid: os_pid, root: root}) do
+    os_pid_str = Integer.to_string(os_pid)
+    _ = System.cmd("kill", ["-CONT", os_pid_str], stderr_to_stdout: true)
+    if Port.info(port) != nil, do: Port.close(port)
+    _ = System.cmd("kill", ["-TERM", os_pid_str], stderr_to_stdout: true)
+    Process.sleep(50)
+    _ = System.cmd("kill", ["-9", os_pid_str], stderr_to_stdout: true)
+    File.rm_rf!(root)
+    :ok
+  catch
+    _, _ -> :ok
   end
 end
