@@ -90,12 +90,14 @@ defmodule FerricStore.Queue.Worker do
   `:claim_opts` and `:complete_opts` are the options of `start_link/1`. `:lease_ms` is the
   lease that it extends, `nil` for none, and `:shutdown` what it does when it is stopped.
   `:subscription` and `:receiver_task` are the processes of push mode, `:push_preference`
-  tracks the active push subscription's preferred partitions and states, `:task_supervisor`
-  runs the handlers, `:login_keeper` is the automatic temporary-login renewal process
-  (`nil` when none applies), `:pool_keeper` is the optional worker-pool heartbeat keeper
-  handle (`nil` when `:worker_pool` is not configured), `:on_login_expiring` is the optional
-  callback invoked before draining at login expiry, `:drained` is `true` after `drain/2`,
-  and `:pending_complete` are finished jobs that the server does not know about yet.
+  tracks the active push subscription's preferred partitions and states,
+  `:push_resubscribe_warned` records whether a consecutive push resubscribe failure streak has
+  already been logged, `:task_supervisor` runs the handlers, `:login_keeper` is the automatic
+  temporary-login renewal process (`nil` when none applies), `:pool_keeper` is the optional
+  worker-pool heartbeat keeper handle (`nil` when `:worker_pool` is not configured),
+  `:on_login_expiring` is the optional callback invoked before draining at login expiry,
+  `:drained` is `true` after `drain/2`, and `:pending_complete` are finished jobs that the
+  server does not know about yet.
   """
 
   use GenServer
@@ -127,6 +129,7 @@ defmodule FerricStore.Queue.Worker do
     :complete_opts,
     :lease_ms,
     :shutdown,
+    push_resubscribe_warned: false,
     drained: false,
     pending_complete: []
   ]
@@ -350,6 +353,9 @@ defmodule FerricStore.Queue.Worker do
 
   def handle_info({:ferricstore_pool_assignment, _assigned}, state),
     do: {:noreply, WorkerPush.maybe_resubscribe(state)}
+
+  def handle_info({:ferricstore_push_resubscribe, sub, outcome}, %{subscription: sub} = state),
+    do: {:noreply, WorkerPush.handle_deferred_result(state, outcome)}
 
   def handle_info({:push_closed, reason}, state),
     do: {:stop, {:push_closed, reason}, %{state | subscription: nil, receiver_task: nil}}

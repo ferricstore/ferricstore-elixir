@@ -42,14 +42,16 @@ defmodule FerricStore.Flow.PushSubscription do
   ## Fields
 
   The struct is the state of the process, and is only of use in a debugger: `:conn` and
-  `:conn_ref` are its connection, `:subscription_id`, `:type`, `:initial_credits`,
-  `:max_batch`, and `:codec` its options, `:active_credits` the remaining credits tracked on
-  the active subscription, `:draining` a map of superseded subscription ids to their
-  remaining credits still draining before unsubscribe, `:unsubscribing` in-flight async
-  unsubscribes awaiting confirmation, `:max_draining` the cap on concurrent draining
-  subscriptions, `:pending_resubscribe` a deferred preference switch waiting for a draining
-  slot or zero active credits, `:queue` the jobs that nobody received yet, `:waiters` the
-  callers of `recv/2`, `:closed` and `:terminal_error` whether and why it ended.
+  `:conn_ref` are its connection, `:subscription_id`, `:next_subscription_id`, `:type`,
+  `:initial_credits`, `:max_batch`, and `:codec` its options and monotonic subscription id
+  allocator, `:active_credits` the remaining credits tracked on the active subscription,
+  `:draining` a map of superseded subscription ids to their remaining credits still draining
+  before unsubscribe, `:unsubscribing` in-flight async unsubscribes awaiting confirmation,
+  `:max_draining` the cap on concurrent draining subscriptions, `:pending_resubscribe` a
+  deferred preference switch waiting for a draining slot or zero active credits,
+  `:deferred_resubscribe_warned` whether a consecutive deferred resubscribe failure streak has
+  already been logged, `:queue` the jobs that nobody received yet, `:waiters` the callers of
+  `recv/2`, `:closed` and `:terminal_error` whether and why it ended.
   """
 
   use GenServer
@@ -74,6 +76,7 @@ defmodule FerricStore.Flow.PushSubscription do
     :conn,
     :conn_ref,
     :subscription_id,
+    :next_subscription_id,
     :type,
     :initial_credits,
     :max_batch,
@@ -83,6 +86,7 @@ defmodule FerricStore.Flow.PushSubscription do
     unsubscribing: %{},
     max_draining: 16,
     pending_resubscribe: nil,
+    deferred_resubscribe_warned: false,
     queue: :queue.new(),
     waiters: [],
     closed: false,
@@ -311,6 +315,7 @@ defmodule FerricStore.Flow.PushSubscription do
              conn: conn,
              conn_ref: Process.monitor(conn),
              subscription_id: sub_id,
+             next_subscription_id: sub_id + 1,
              type: type,
              initial_credits: credits,
              active_credits: credits,
@@ -367,6 +372,16 @@ defmodule FerricStore.Flow.PushSubscription do
 
   def handle_call({:resubscribe, claim_opts, timeout}, _from, state),
     do: PushResubscribe.resubscribe(state, claim_opts, timeout)
+
+  def handle_call(
+        {:resubscribe_worker, _claim_opts, _timeout, _worker, _tag},
+        _from,
+        %{closed: true} = state
+      ),
+      do: {:reply, {:error, state.terminal_error || :closed}, state}
+
+  def handle_call({:resubscribe_worker, claim_opts, timeout, worker, tag}, _from, state),
+    do: PushResubscribe.resubscribe(state, claim_opts, timeout, {worker, tag})
 
   def handle_call({:close, timeout}, _from, state),
     do: {:stop, :normal, :ok, shutdown_connection(state, timeout)}

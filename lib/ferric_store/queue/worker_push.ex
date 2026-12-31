@@ -8,7 +8,7 @@ defmodule FerricStore.Queue.WorkerPush do
   require Logger
 
   alias FerricStore.FailureFormatter
-  alias FerricStore.Flow.{ClaimPreference, PoolKeeper, PushSubscription}
+  alias FerricStore.Flow.{ClaimPreference, PoolKeeper, PushResubscribe, PushSubscription}
   alias FerricStore.Queue
   alias FerricStore.Queue.WorkerPull
 
@@ -37,17 +37,36 @@ defmodule FerricStore.Queue.WorkerPush do
   @spec maybe_resubscribe(map()) :: map()
   def maybe_resubscribe(%{mode: :push, subscription: sub, drained: false} = state)
       when is_pid(sub) do
+    flush_pool_assignments()
     effective = effective_claim_opts(state)
     signature = preference_signature(effective)
 
-    if signature == Map.get(state, :push_preference) do
-      state
-    else
-      resubscribe(state, effective, signature)
+    case Map.get(state, :push_preference) do
+      ^signature -> %{state | push_resubscribe_warned: false}
+      {:pending, ^signature} -> state
+      _other -> resubscribe(state, effective, signature)
     end
   end
 
-  def maybe_resubscribe(state), do: state
+  def maybe_resubscribe(state) do
+    flush_pool_assignments()
+    state
+  end
+
+  @doc false
+  @spec handle_deferred_result(map(), {:ok, term()} | {:error, term(), term()}) :: map()
+  def handle_deferred_result(%{push_preference: {:pending, signature}} = state, {:ok, signature}),
+    do: %{state | push_preference: signature, push_resubscribe_warned: false}
+
+  def handle_deferred_result(
+        %{push_preference: {:pending, signature}} = state,
+        {:error, signature, reason}
+      ) do
+    %{state | push_preference: nil}
+    |> warn_resubscribe_failure(reason)
+  end
+
+  def handle_deferred_result(state, _stale), do: state
 
   # What in the claim options a subscription cannot do.
   defp obstacle(claim_opts, pool_keeper) do
@@ -128,17 +147,34 @@ defmodule FerricStore.Queue.WorkerPush do
       ]
       |> Keyword.merge(effective)
 
-    case PushSubscription.resubscribe(state.subscription, merged) do
+    case PushResubscribe.resubscribe_worker(state.subscription, merged, signature) do
       :ok ->
-        %{state | push_preference: signature}
+        %{state | push_preference: signature, push_resubscribe_warned: false}
+
+      :deferred ->
+        %{state | push_preference: {:pending, signature}}
 
       {:error, reason} ->
-        Logger.warning(
-          "ferricstore: push resubscribe failed for #{inspect(state.queue.type)}: " <>
-            FailureFormatter.inspect_term(reason)
-        )
+        warn_resubscribe_failure(state, reason)
+    end
+  end
 
-        state
+  defp warn_resubscribe_failure(state, reason) do
+    unless Map.get(state, :push_resubscribe_warned, false) do
+      Logger.warning(
+        "ferricstore: push resubscribe failed for #{inspect(state.queue.type)}: " <>
+          FailureFormatter.inspect_term(reason)
+      )
+    end
+
+    %{state | push_resubscribe_warned: true}
+  end
+
+  defp flush_pool_assignments do
+    receive do
+      {:ferricstore_pool_assignment, _assigned} -> flush_pool_assignments()
+    after
+      0 -> :ok
     end
   end
 

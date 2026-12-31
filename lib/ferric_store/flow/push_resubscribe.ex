@@ -12,13 +12,36 @@ defmodule FerricStore.Flow.PushResubscribe do
   alias FerricStore.Flow.{PushConnection, PushOptions}
 
   @default_timeout 5_000
+  @unknown_subscribe_reasons [
+    :timeout,
+    :truncated_response,
+    :trailing_response_bytes,
+    :unadvertised_compact_response,
+    :compact_response_codec_mismatch
+  ]
 
-  @spec resubscribe(map(), keyword(), timeout()) :: {:reply, :ok | {:error, term()}, map()}
-  def resubscribe(state, claim_opts, timeout) do
+  @spec resubscribe_worker(pid(), keyword(), term(), keyword()) ::
+          :ok | :deferred | {:error, term()}
+  def resubscribe_worker(subscription, claim_opts, tag, opts \\ [])
+      when is_pid(subscription) and is_list(claim_opts) and is_list(opts) do
+    timeout = Keyword.get(opts, :timeout, @default_timeout)
+
+    GenServer.call(
+      subscription,
+      {:resubscribe_worker, claim_opts, timeout, self(), tag},
+      PushOptions.call_timeout(timeout)
+    )
+  catch
+    :exit, _reason -> {:error, :closed}
+  end
+
+  @spec resubscribe(map(), keyword(), timeout(), {pid(), term()} | nil) ::
+          {:reply, :ok | :deferred | {:error, term()}, map()}
+  def resubscribe(state, claim_opts, timeout, notify \\ nil) do
     opts = Keyword.put_new(claim_opts, :max_batch, state.max_batch)
 
     case PushOptions.build_claim_payload(state.type, opts) do
-      {:ok, claim} -> apply_or_defer(state, claim, timeout)
+      {:ok, claim} -> apply_or_defer(state, claim, timeout, notify)
       {:error, _reason} = error -> {:reply, error, state}
     end
   end
@@ -27,19 +50,17 @@ defmodule FerricStore.Flow.PushResubscribe do
   def apply_pending(%{pending_resubscribe: nil} = state), do: state
   def apply_pending(%{closed: true} = state), do: %{state | pending_resubscribe: nil}
 
-  def apply_pending(%{pending_resubscribe: %{claim: claim, timeout: timeout}} = state) do
+  def apply_pending(%{pending_resubscribe: %{claim: claim, timeout: timeout} = pending} = state) do
     if can_switch_now?(state) do
+      notify = Map.get(pending, :notify)
+
       case perform_switch(state, claim, timeout) do
         {:ok, next_state} ->
+          notify_worker(notify, :ok)
           next_state
 
-        {:error, reason} ->
-          Logger.warning(
-            "ferricstore: deferred push resubscribe failed for #{inspect(state.type)}: " <>
-              FailureFormatter.inspect_term(reason)
-          )
-
-          %{state | pending_resubscribe: nil}
+        {:error, reason, next_state} ->
+          handle_deferred_failure(next_state, notify, reason)
       end
     else
       state
@@ -51,13 +72,9 @@ defmodule FerricStore.Flow.PushResubscribe do
   def grant_credits(state, 0, _no_reply, _timeout), do: {:reply, :ok, state}
 
   def grant_credits(state, credits, no_reply, timeout) do
-    case PushConnection.grant_credits(
-           state.conn,
-           state.subscription_id,
-           credits,
-           no_reply,
-           timeout
-         ) do
+    conn = state.conn
+
+    case PushConnection.grant_credits(conn, state.subscription_id, credits, no_reply, timeout) do
       :ok -> {:reply, :ok, %{state | active_credits: state.active_credits + credits}}
       {:error, _reason} = error -> {:reply, error, state}
     end
@@ -118,14 +135,16 @@ defmodule FerricStore.Flow.PushResubscribe do
     state
   end
 
-  defp apply_or_defer(state, claim, timeout) do
+  defp apply_or_defer(state, claim, timeout, notify) do
     if can_switch_now?(state) do
       case perform_switch(state, claim, timeout) do
         {:ok, next_state} -> {:reply, :ok, next_state}
-        {:error, reason} -> {:reply, {:error, reason}, state}
+        {:error, reason, next_state} -> {:reply, {:error, reason}, next_state}
       end
     else
-      {:reply, :ok, %{state | pending_resubscribe: %{claim: claim, timeout: timeout}}}
+      reply = if is_nil(notify), do: :ok, else: :deferred
+      pending = %{claim: claim, timeout: timeout, notify: notify}
+      {:reply, reply, %{state | pending_resubscribe: pending}}
     end
   end
 
@@ -136,7 +155,8 @@ defmodule FerricStore.Flow.PushResubscribe do
 
   defp perform_switch(state, claim, timeout) do
     old_sub_id = state.subscription_id
-    new_sub_id = old_sub_id + 1
+    new_sub_id = Map.get(state, :next_subscription_id, old_sub_id + 1)
+    state = %{state | next_subscription_id: new_sub_id + 1}
 
     # Open the replacement with 0 credits so in-flight jobs and remaining
     # draining credits never exceed the caller's credit budget.
@@ -146,15 +166,55 @@ defmodule FerricStore.Flow.PushResubscribe do
           state
           | subscription_id: new_sub_id,
             active_credits: 0,
-            pending_resubscribe: nil
+            pending_resubscribe: nil,
+            deferred_resubscribe_warned: false
         }
 
         {:ok, retire_old(next_state, old_sub_id, state.active_credits, timeout)}
 
-      {:error, _reason} = error ->
-        error
+      {:error, reason} ->
+        maybe_cleanup_unknown_subscribe(state, new_sub_id, reason)
+        {:error, reason, state}
     end
   end
+
+  defp handle_deferred_failure(state, {worker, tag}, reason) when is_pid(worker) do
+    send(worker, {:ferricstore_push_resubscribe, self(), {:error, tag, reason}})
+    %{state | pending_resubscribe: nil}
+  end
+
+  defp handle_deferred_failure(state, nil, reason) do
+    unless Map.get(state, :deferred_resubscribe_warned, false) do
+      Logger.warning(
+        "ferricstore: deferred push resubscribe failed for #{inspect(state.type)}: " <>
+          FailureFormatter.inspect_term(reason)
+      )
+    end
+
+    %{state | pending_resubscribe: nil, deferred_resubscribe_warned: true}
+  end
+
+  defp notify_worker({worker, tag}, :ok) when is_pid(worker),
+    do: send(worker, {:ferricstore_push_resubscribe, self(), {:ok, tag}})
+
+  defp notify_worker(_notify, _outcome), do: :ok
+
+  defp maybe_cleanup_unknown_subscribe(state, new_sub_id, reason) do
+    if unknown_subscribe_outcome?(reason) and is_pid(state.conn) and Process.alive?(state.conn) do
+      PushConnection.unsubscribe_async(
+        state.conn,
+        new_sub_id,
+        self(),
+        make_ref(),
+        @default_timeout
+      )
+    end
+
+    :ok
+  end
+
+  defp unknown_subscribe_outcome?({:decode_failed, _reason}), do: true
+  defp unknown_subscribe_outcome?(reason), do: reason in @unknown_subscribe_reasons
 
   defp retire_old(state, old_sub_id, old_credits, timeout) when old_credits <= 0 do
     PushConnection.unsubscribe(state.conn, old_sub_id, timeout)
@@ -173,13 +233,9 @@ defmodule FerricStore.Flow.PushResubscribe do
   end
 
   defp transfer_credits(state, transfer) do
-    case PushConnection.grant_credits(
-           state.conn,
-           state.subscription_id,
-           transfer,
-           true,
-           @default_timeout
-         ) do
+    sub_id = state.subscription_id
+
+    case PushConnection.grant_credits(state.conn, sub_id, transfer, true, @default_timeout) do
       :ok -> %{state | active_credits: state.active_credits + transfer}
       {:error, _reason} -> state
     end

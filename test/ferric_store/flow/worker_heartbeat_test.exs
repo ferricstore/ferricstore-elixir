@@ -4,11 +4,12 @@ defmodule FerricStore.Flow.WorkerHeartbeatTest do
   use ExUnit.Case, async: true
 
   alias FerricStore.{Flow, FlowRouting, Protocol, Queue, Workflow}
-  alias FerricStore.Flow.{PoolKeeper, PoolKeeperConfig, Workers}
+  alias FerricStore.Flow.{PoolKeeper, PoolKeeperConfig, PushSubscription, Workers}
   alias FerricStore.Queue.Worker, as: QueueWorker
   alias FerricStore.Test.NativeServer
   alias FerricStore.Transport.CapabilityErrors
   alias FerricStore.Workflow.Worker, as: WorkflowWorker
+  import ExUnit.CaptureLog
 
   @heartbeat_op Protocol.opcode(:flow_worker_heartbeat)
   @leave_op Protocol.opcode(:flow_worker_leave)
@@ -555,6 +556,297 @@ defmodule FerricStore.Flow.WorkerHeartbeatTest do
 
       assert Enum.find_index(events, &(&1 == :completed)) <
                Enum.find_index(events, &(&1 == :left))
+    end
+
+    test "refused push pool switch keeps old sub running, retries once per heartbeat, logs once per streak, and recovers when room opens" do
+      unique_type = "refused-pool-#{System.unique_integer([:positive])}"
+
+      {:ok, control} =
+        Agent.start_link(fn ->
+          %{assigned: ["p-a"], refuse_subscribe: false, attempts: [], socket: nil}
+        end)
+
+      test_pid = self()
+
+      %{client: client, url: url} =
+        start_client(startup(true), fn
+          %{opcode: @heartbeat_op} ->
+            assigned = Agent.get(control, & &1.assigned)
+
+            %{
+              "assigned_partitions" => assigned,
+              "epoch" => 1,
+              "settling" => false,
+              "workers" => 2
+            }
+
+          %{opcode: @subscribe, payload: body, socket: socket} ->
+            <<0xA1, sub_id::64, credits::32, _rest::binary>> = body
+
+            refuse? =
+              Agent.get_and_update(control, fn state ->
+                next = %{
+                  state
+                  | socket: socket,
+                    attempts: state.attempts ++ [{sub_id, credits, body}]
+                }
+
+                {state.refuse_subscribe, next}
+              end)
+
+            if refuse? do
+              {:reply,
+               %{
+                 "code" => "error",
+                 "message" => "ERR too many active push subscriptions",
+                 "retry_after_ms" => 0,
+                 "retryable" => false,
+                 "safe_to_retry" => false
+               }, status: 1}
+            else
+              "OK"
+            end
+
+          %{opcode: 0x025E, flags: flags} ->
+            if Bitwise.band(flags, Protocol.flag_no_reply()) != 0, do: :noreply, else: "OK"
+
+          %{opcode: op}
+          when op in [@unsubscribe, @complete, @complete_many, @release_many, @leave_op] ->
+            "OK"
+
+          _other ->
+            "OK"
+        end)
+
+      log =
+        capture_log(fn ->
+          worker =
+            start_supervised!(
+              {QueueWorker,
+               queue: Queue.new(client, unique_type),
+               target: url,
+               mode: :push,
+               batch_size: 2,
+               initial_credits: 2,
+               claim_opts: [partition_key: :any, payload: false, include_record: false],
+               worker_pool: [
+                 pool: "refused-pool",
+                 worker: "gpu-refused-1",
+                 partition_keys: ["p-a", "p-b", "p-c"],
+                 ttl_ms: 1_000
+               ],
+               handler: fn job ->
+                 send(test_pid, {:handled_refused, job["id"]})
+                 :ok
+               end}
+            )
+
+          sub = :sys.get_state(worker).subscription
+          assert :sys.get_state(sub).subscription_id == 1
+
+          # Start refusing switches and change pool assignment to ["p-b"].
+          Agent.update(control, &%{&1 | refuse_subscribe: true, assigned: ["p-b"]})
+
+          # Wait across ~3 heartbeats (ttl_ms=1000 -> interval=333ms).
+          eventually(
+            fn ->
+              attempts = Agent.get(control, & &1.attempts)
+              assert length(attempts) >= 4
+            end,
+            2_500
+          )
+
+          attempts_while_refused = Agent.get(control, & &1.attempts)
+          # 1 initial + 3..5 heartbeat retries (bounded, never a tight spin loop!).
+          assert length(attempts_while_refused) in 4..7
+          # Every attempted subscription id is strictly monotonic (never reused!).
+          ids_tried = Enum.map(attempts_while_refused, &elem(&1, 0))
+          assert ids_tried == Enum.uniq(ids_tried)
+          assert :sys.get_state(sub).subscription_id == 1
+          assert :sys.get_state(worker).push_resubscribe_warned == true
+
+          # Old subscription 1 must stay alive and keep delivering jobs while refused!
+          socket = Agent.get(control, & &1.socket)
+          :ok = :gen_tcp.send(socket, push_batch_frame(1, [["still-alive-1", "p-a", "l1", 1]]))
+          assert_receive {:handled_refused, "still-alive-1"}, 2_000
+
+          # Room opens up -> worker retries on next heartbeat, switches cleanly, resets warned flag!
+          Agent.update(control, &%{&1 | refuse_subscribe: false})
+
+          eventually(
+            fn ->
+              assert :sys.get_state(sub).subscription_id > 1
+              assert :sys.get_state(worker).push_resubscribe_warned == false
+            end,
+            2_000
+          )
+
+          switched_id = :sys.get_state(sub).subscription_id
+          {_id, 0, body_ok} = List.last(Agent.get(control, & &1.attempts))
+          assert String.ends_with?(body_ok, <<1::32, 3::32, "p-b">>)
+
+          # Trigger a SECOND consecutive refusal streak for ["p-c"] to verify warning flag reset!
+          count_before_streak2 = length(Agent.get(control, & &1.attempts))
+          Agent.update(control, &%{&1 | refuse_subscribe: true, assigned: ["p-c"]})
+
+          eventually(
+            fn ->
+              assert length(Agent.get(control, & &1.attempts)) >= count_before_streak2 + 2
+            end,
+            2_000
+          )
+
+          assert :sys.get_state(sub).subscription_id == switched_id
+          assert :sys.get_state(worker).push_resubscribe_warned == true
+
+          # Allow recovery for ["p-c"] too.
+          Agent.update(control, &%{&1 | refuse_subscribe: false})
+
+          eventually(
+            fn ->
+              assert :sys.get_state(sub).subscription_id > switched_id
+              assert :sys.get_state(worker).push_resubscribe_warned == false
+            end,
+            2_000
+          )
+
+          assert {:ok, %{released: 0, timed_out: false}} = QueueWorker.drain(worker)
+        end)
+
+      # Exact 1 warning for streak 1 + exact 1 warning for streak 2 = exact 2 warnings total!
+      matches =
+        Regex.scan(
+          ~r/push resubscribe failed for "#{Regex.escape(unique_type)}"/,
+          log
+        )
+
+      assert length(matches) == 2
+    end
+
+    test "deferred push pool switch failure logs once and recovers on subsequent heartbeat" do
+      unique_type = "deferred-pool-#{System.unique_integer([:positive])}"
+
+      {:ok, control} =
+        Agent.start_link(fn ->
+          %{assigned: ["p-a"], refuse_subscribe: false, sub_count: 0, socket: nil}
+        end)
+
+      %{client: client, url: url} =
+        start_client(startup(true), fn
+          %{opcode: @heartbeat_op} ->
+            %{
+              "assigned_partitions" => Agent.get(control, & &1.assigned),
+              "epoch" => 1,
+              "settling" => false,
+              "workers" => 2
+            }
+
+          %{opcode: @subscribe, payload: <<0xA1, sub_id::64, _rest::binary>>, socket: socket} ->
+            refuse? =
+              Agent.get_and_update(control, fn state ->
+                {state.refuse_subscribe,
+                 %{state | socket: socket, sub_count: state.sub_count + 1}}
+              end)
+
+            if refuse? and sub_id >= 3 do
+              {:reply, "ERR too many active push subscriptions", status: 1}
+            else
+              "OK"
+            end
+
+          %{opcode: 0x025E, flags: flags} ->
+            if Bitwise.band(flags, Protocol.flag_no_reply()) != 0, do: :noreply, else: "OK"
+
+          %{opcode: op}
+          when op in [@unsubscribe, @complete, @complete_many, @release_many, @leave_op] ->
+            "OK"
+
+          _other ->
+            "OK"
+        end)
+
+      log =
+        capture_log(fn ->
+          worker =
+            start_supervised!(
+              {QueueWorker,
+               queue: Queue.new(client, unique_type),
+               target: url,
+               mode: :push,
+               batch_size: 1,
+               initial_credits: 1,
+               claim_opts: [
+                 partition_key: :any,
+                 payload: false,
+                 include_record: false,
+                 max_draining_subscriptions: 1
+               ],
+               worker_pool: [
+                 pool: "deferred-pool",
+                 worker: "gpu-def-1",
+                 partition_keys: ["p-a", "p-b", "p-c"],
+                 ttl_ms: 1_000
+               ],
+               handler: fn _job -> :ok end}
+            )
+
+          sub = :sys.get_state(worker).subscription
+          assert :sys.get_state(sub).subscription_id == 1
+
+          # Switch once to ["p-b"] -> sub 1 (1 credit) fills the single draining slot;
+          # sub 2 becomes active with 0 credits, then grant 1 credit so sub 2 holds active_credits=1.
+          Agent.update(control, &%{&1 | assigned: ["p-b"]})
+
+          eventually(fn ->
+            assert :sys.get_state(sub).subscription_id == 2
+          end)
+
+          assert :ok = PushSubscription.grant_credits(sub, 1, no_reply: false)
+
+          # Now draining is full (%{1 => 1}) and active sub 2 has 1 credit.
+          # Refuse subscribes and change assignment to ["p-c"] -> worker defers the switch!
+          Agent.update(control, &%{&1 | refuse_subscribe: true, assigned: ["p-c"]})
+
+          eventually(fn ->
+            assert :sys.get_state(sub).pending_resubscribe != nil
+            assert match?({:pending, _}, :sys.get_state(worker).push_preference)
+          end)
+
+          # Drain sub 1 so apply_pending fires and gets refused by server!
+          socket = Agent.get(control, & &1.socket)
+          :ok = :gen_tcp.send(socket, push_batch_frame(1, [["drain-1", "p-a", "l1", 1]]))
+
+          eventually(
+            fn ->
+              assert :sys.get_state(sub).draining == %{}
+              assert :sys.get_state(sub).pending_resubscribe == nil
+              assert :sys.get_state(worker).push_resubscribe_warned == true
+            end,
+            2_000
+          )
+
+          # Hold for another refused heartbeat -> must NOT log a second warning!
+          Process.sleep(500)
+          assert :sys.get_state(sub).subscription_id == 2
+
+          # Allow switches -> next heartbeat recovers cleanly!
+          Agent.update(control, &%{&1 | refuse_subscribe: false})
+
+          eventually(
+            fn ->
+              assert :sys.get_state(sub).subscription_id > 2
+              assert :sys.get_state(worker).push_resubscribe_warned == false
+            end,
+            2_000
+          )
+
+          assert {:ok, %{released: 0, timed_out: false}} = QueueWorker.drain(worker)
+        end)
+
+      matches =
+        Regex.scan(~r/push resubscribe failed for "#{Regex.escape(unique_type)}"/, log)
+
+      assert length(matches) == 1
     end
   end
 

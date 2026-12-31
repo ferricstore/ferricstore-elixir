@@ -90,7 +90,6 @@ defmodule FerricStore.Flow.PoolKeeper do
       leave_timeout: config.leave_timeout,
       table: table,
       assigned: [],
-      dynamic_states?: config.dynamic_states?,
       last_error: nil,
       timer: nil
     }
@@ -176,9 +175,7 @@ defmodule FerricStore.Flow.PoolKeeper do
   defp adopt(_current, next, false), do: next
 
   defp notify_worker(state, adopted) do
-    if adopted != state.assigned or state.dynamic_states?,
-      do: send(state.worker_pid, {:ferricstore_pool_assignment, adopted})
-
+    send(state.worker_pid, {:ferricstore_pool_assignment, adopted})
     :ok
   end
 

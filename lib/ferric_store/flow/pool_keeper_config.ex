@@ -14,7 +14,7 @@ defmodule FerricStore.Flow.PoolKeeperConfig do
   def parse(client, worker_pid, default_worker, claim_opts, pool_opts) do
     with :ok <- reject_prefer_partitions_conflict(claim_opts),
          :ok <- validate_keyword(pool_opts) do
-      validate(client, worker_pid, default_worker, claim_opts, pool_opts)
+      validate(client, worker_pid, default_worker, pool_opts)
     end
   end
 
@@ -32,7 +32,7 @@ defmodule FerricStore.Flow.PoolKeeperConfig do
 
   defp validate_keyword(opts), do: {:error, {:invalid_option, :worker_pool, opts}}
 
-  defp validate(client, worker_pid, default_worker, claim_opts, opts) do
+  defp validate(client, worker_pid, default_worker, opts) do
     worker = resolve_worker_name(opts, default_worker)
 
     with :ok <- check_supported_keys(opts),
@@ -52,8 +52,7 @@ defmodule FerricStore.Flow.PoolKeeperConfig do
          partition_keys: partition_keys,
          ttl_ms: ttl_ms,
          timeout: timeout,
-         leave_timeout: leave_timeout,
-         dynamic_states?: is_function(Keyword.get(claim_opts, :prefer_states), 0)
+         leave_timeout: leave_timeout
        }}
     end
   end

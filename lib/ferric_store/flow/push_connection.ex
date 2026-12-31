@@ -35,6 +35,9 @@ defmodule FerricStore.Flow.PushConnection do
            ) do
       :ok
     end
+  catch
+    :exit, {:timeout, _call} -> {:error, :timeout}
+    :exit, reason -> {:error, {:connection_closed, reason}}
   end
 
   @spec grant_credits(pid(), pos_integer(), non_neg_integer(), boolean(), timeout()) ::
