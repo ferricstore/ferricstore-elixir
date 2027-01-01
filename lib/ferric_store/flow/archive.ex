@@ -182,7 +182,8 @@ defmodule FerricStore.Flow.Archive do
     * `:from_ms`, `:to_ms` - inclusive finish-time bounds in milliseconds since 1970.
     * `:limit` - maximum entries to return in one page, `1..1_000` (server default `100`).
     * `:cursor` - cursor string from the previous page.
-    * `:timeout`, `:call_timeout`, `:lane_id`, `:endpoint` - standard request options.
+    * `:timeout`, `:call_timeout`, `:lane_id`, `:endpoint` - standard request options
+      (default `:timeout` is `25_000` ms).
 
   Returns `{:ok, %{flows: flows, cursor: cursor, unreadable: unreadable}}` or
   `{:error, %FerricStore.Error{}}`.
@@ -262,7 +263,8 @@ defmodule FerricStore.Flow.Archive do
     * `:from_ms`, `:to_ms` - inclusive finish-time bounds in milliseconds since 1970.
     * `:retention_ttl_ms` - retention lifetime from now in milliseconds.
     * `:codec` - codec module for decoding the restored Flow record.
-    * `:timeout`, `:call_timeout`, `:lane_id`, `:endpoint` - standard request options.
+    * `:timeout`, `:call_timeout`, `:lane_id`, `:endpoint` - standard request options
+      (default `:timeout` is `25_000` ms).
 
   Returns `{:ok, flow}` or `{:error, %FerricStore.Error{}}`.
 

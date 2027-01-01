@@ -28,6 +28,7 @@ defmodule FerricStore.DocumentationFlowRunTest do
     FerricStore.Flow.QueryProjection,
     FerricStore.Flow.QueryResult,
     FerricStore.Flow.StalePolicyGenerationError,
+    FerricStore.Flow.Workers,
     FerricStore.Protocol,
     FerricStore.Queue,
     FerricStore.Queue.Worker,

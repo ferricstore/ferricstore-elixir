@@ -2,8 +2,9 @@ defmodule FerricStore.Compatibility do
   @moduledoc """
   Which `ferricstore2` servers this version of the SDK works with.
 
-  SDK 0.24.0 requires `ferricstore2` `~> 0.2.17`, and speaks version 1 of the
-  native protocol.
+  SDK 0.25.0 requires `ferricstore2` `~> 0.2.17`, and speaks version 1 of the
+  native protocol. Preferred states, worker heartbeat/pools, and S3 Flow archive
+  require `ferricstore2` `v0.2.18` or newer.
 
       "0.2.17" = FerricStore.Compatibility.minimum_server_version()
   """

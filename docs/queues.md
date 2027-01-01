@@ -218,10 +218,13 @@ elsewhere. Nothing waits for ever: a job is not passed over for one that fell du
 still goes first. A server that does not know
 `:prefer_partitions` refuses the claim, and the worker stops with `{:claim_refused, error}`.
 
-On `ferricstore2` `v0.2.18` or newer, claims can also name `:prefer_states` (up to 16 unique
-states; `"running"` and `"any"` are refused; partition rank decides first when both are set,
-with `max(1, length(prefer_partitions)) * max(1, length(prefer_states)) <= 64`). To let the
-leader coordinate partition assignments across a fleet automatically, pass `:worker_pool`:
+On `ferricstore2` `v0.2.18` or newer, claims (including `claim_due/3`, `complete_and_claim/4`,
+push subscriptions, `FerricStore.Queue.Worker`, and `FerricStore.Workflow.Worker`) can also name
+`:prefer_states` (up to 16 unique states; `"running"` and `"any"` are refused; partition rank
+decides first when both are set, with
+`max(1, length(prefer_partitions)) * max(1, length(prefer_states)) <= 64`, sharing
+`:prefer_window_ms`). To let the leader coordinate partition assignments across a fleet
+automatically, pass `:worker_pool`:
 
 ```elixir
 renders = FerricStore.Queue.new(client, "render", lease_ms: 300_000)
@@ -239,7 +242,19 @@ renders = FerricStore.Queue.new(client, "render", lease_ms: 300_000)
   )
 ```
 
-For manual pool management, use `FerricStore.Flow.Workers`.
+Omit `:worker` inside `:worker_pool` to generate a unique per-process pool member name so
+separate BEAM VMs never collide; pass `:worker` explicitly only when you need a fixed name. The
+worker renews every `div(ttl_ms, 3)`, adopts updates once the leader finishes settling, and sends
+`FLOW.WORKER_LEAVE` after finishing or releasing held jobs on stop/drain. In push mode, preference
+switches open the replacement subscription with `0` initial credits while draining any remaining
+credits on the previous subscription—up to that many Flows may still arrive under the previous
+preference without overfilling or leaking leased Flows; see
+[Switching preferences](push.md#switching-preferences).
+
+For manual pool management, use `FerricStore.Flow.Workers` (`heartbeat/5`, `leave/4`, `list/3`),
+the short-style `FerricStore.Flow` helpers (`worker_heartbeat/5`, `worker_leave/4`,
+`list_workers/3`), or `FerricStore.SDK.Flow` (`worker_heartbeat/3`, `worker_leave/3`,
+`workers/3`).
 
 ## A loop of your own
 

@@ -23,6 +23,8 @@ There is one client, and all modules take it. Start one for the application, and
 | to look at Flows, change them, or claim them yourself | `FerricStore.Flow` | [Concepts](concepts.md) |
 | schedules, limits, budgets, approvals, effects | `FerricStore.SDK.Flow` | [Schedules](schedules.md), [Limits](governance.md) |
 | to try a step again with other code | `FerricStore.Flow.Fork` | [History](history.md) |
+| coordinate worker pool partitions (`ferricstore2` `v0.2.18`+) | `FerricStore.Flow.Workers`, `FerricStore.Flow` | [Queues](queues.md#take-some-partitions-first) |
+| inspect, stream, restore, or erase S3-archived Flows (`ferricstore2` `v0.2.18`+) | `FerricStore.Flow.Archive`, `FerricStore.Flow` | [History](history.md#archive-finished-flows-in-s3) |
 | legacy keys, hashes, lists, sets (unsupported on `ferricstore2`) | `FerricStore` | [Key-value stores](key-value.md) |
 | legacy locks, rate limits, cache helpers (unsupported on `ferricstore2`) | `FerricStore.SDK.KV` | [Key-value stores](key-value.md) |
 | legacy Pub/Sub helpers (unsupported on `ferricstore2`) | `FerricStore.PubSub` | [Key-value stores](key-value.md#publish-and-subscribe) |
@@ -40,7 +42,7 @@ a claim yourself.
 | | Returns | Modules |
 | --- | --- | --- |
 | short | the value, or `{:error, %FerricStore.Error{}}` | `FerricStore`, `FerricStore.Flow`, `FerricStore.Queue`, `FerricStore.Workflow`, `FerricStore.PubSub` |
-| explicit | `{:ok, value}` or `{:error, reason}` | `FerricStore.SDK` and everything below it, `FerricStore.Flow.Fork` |
+| explicit | `{:ok, value}` or `{:error, reason}` | `FerricStore.SDK` and everything below it, `FerricStore.Flow.Fork`, `FerricStore.Flow.Workers`, `FerricStore.Flow.Archive` |
 
 Neither raises when the server refuses something. In the short style a pattern match says what you expect, and stops
 at the line where something else came:

@@ -160,8 +160,9 @@ defmodule FerricStore.Queue.Worker do
       assigned partitions sliced to `min(16, div(64, max(1, length(prefer_states))))`,
       resubscribes push mode with `0` initial credits on the replacement while draining the
       previous subscription's remaining credits (up to that many Flows may still arrive under
-      the previous preference, without overfilling or leaking leased Flows), and sends
-      `FLOW.WORKER_LEAVE` after finishing or releasing held jobs on stop/drain.
+      the previous preference, without overfilling or leaking leased Flows; refused switches
+      retry on subsequent heartbeats), and sends `FLOW.WORKER_LEAVE` after finishing or
+      releasing held jobs on stop/drain.
     * `:complete_opts` - options for `FerricStore.Queue.complete_many/3`,
       `[return_ok_on_success: true]` unless given.
     * `:lease_renewal` - `false` lets the leases end `:lease_ms` after the claim, `true`

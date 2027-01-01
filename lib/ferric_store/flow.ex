@@ -23,9 +23,9 @@ defmodule FerricStore.Flow do
 
   `FerricStore.Queue` and `FerricStore.Workflow` do this loop for you, with
   workers that you can supervise. Use this module for what they leave out: signals,
-  queries, history, policies, cancelling, or a loop of your own. For schedules,
-  approvals, budgets and other commands that have no function here, use
-  `FerricStore.SDK.Flow`.
+  queries, history, policies, worker pools, S3 archive, cancelling, or a loop of your
+  own. For schedules, approvals, budgets and other commands that have no function here,
+  use `FerricStore.SDK.Flow`.
 
   Targets the Rust `ferricstore2` (`~> 0.2.17`) workflow server.
 

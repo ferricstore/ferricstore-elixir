@@ -9,7 +9,7 @@ inside your application.
 ```elixir
 def deps do
   [
-    {:ferricstore_sdk, "~> 0.24.0"}
+    {:ferricstore_sdk, "~> 0.25.0"}
   ]
 end
 ```
@@ -25,7 +25,7 @@ program from the [releases](https://github.com/ferricstore/ferricstore2/releases
 macOS, x64 and arm64) and point `FERRICSTORE_BINARY` at it:
 
 ```bash
-VERSION=0.2.17 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+VERSION=0.2.18 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
 curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
 export FERRICSTORE_BINARY=$PWD/ferricstore2-v$VERSION-$PLATFORM/ferricstore2
 ```
