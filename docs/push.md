@@ -71,15 +71,18 @@ subscription use up their time. So give no more credits than you can work off we
 ## Switching preferences
 
 Calling `FerricStore.Flow.PushSubscription.resubscribe/3` (or letting `FerricStore.Queue.Worker`
-resubscribe on `:worker_pool` assignment updates) opens the replacement subscription with `0` initial
-credits and routes all subsequent `grant_credits/3` calls to it. Any previous subscription that still
-holds remaining credits stays open until those credits are consumed and is only unsubscribed once its
-remaining credits reach `0`.
+resubscribe on `:worker_pool` assignment updates or `:prefer_states` changes) opens the replacement
+subscription with `0` initial credits and routes all subsequent `grant_credits/3` calls to it. Any
+previous subscription that still holds remaining credits stays open until those credits are
+consumed and is only unsubscribed once its remaining credits reach `0`.
 
-Preferences are advisory: until the previous subscription's remaining credits are consumed, up to that
-many Flows may still arrive under the previous preference. Keeping the previous subscription open while
-its credits drain prevents overfilling beyond the credit budget and prevents dropping or leaking leased
-Flows.
+Preferences are advisory: until the previous subscription's remaining credits are consumed, up to
+that many Flows may still arrive under the previous preference. Keeping the previous subscription
+open while its credits drain prevents overfilling beyond the credit budget and prevents dropping or
+leaking leased Flows. If `:max_draining_subscriptions` (`16` by default) is reached while active
+credits remain, the switch is deferred and applied automatically as soon as a slot frees up or
+active credits reach `0`; in `FerricStore.Queue.Worker`, a refused pool switch is retried on
+subsequent heartbeats.
 
 ## Stopping
 

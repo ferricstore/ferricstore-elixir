@@ -249,6 +249,42 @@ Flows live longer than a release. Before you deploy:
   * **Keep the names of steps.** A renamed step runs again.
   * Old and new workers can run together, as long as both know the states that they claim.
 
+## Prefer states and worker pools
+
+On `ferricstore2` `v0.2.18` or newer, a multi-state `FerricStore.Workflow.Worker` can bias claims
+toward specific states with `:prefer_states` (a list of up to 16 unique states, or a 0-arity
+function evaluated before each claim, sharing `:prefer_window_ms` with `:prefer_partitions`). Pass
+`:worker_pool` to let the leader coordinate partition preferences across a worker fleet
+automatically:
+
+```elixir
+pipeline = FerricStore.Workflow.new(client, "pipeline", initial_state: "triage")
+
+{:ok, _worker} =
+  FerricStore.Workflow.Worker.start_link(
+    workflow: pipeline,
+    handlers: %{
+      "triage" => fn _job -> {:transition, "deliver"} end,
+      "deliver" => fn _job -> :complete end
+    },
+    claim_opts: [
+      partition_key: :any,
+      prefer_states: ["deliver", "triage"],
+      prefer_window_ms: 60_000
+    ],
+    worker_pool: [
+      pool: "pipeline",
+      partition_keys: ["region:eu", "region:us"],
+      ttl_ms: 30_000
+    ]
+  )
+```
+
+When both `:prefer_partitions` (or `:worker_pool`) and `:prefer_states` are set, partition rank
+decides first and assigned partitions are sliced to
+`min(16, div(64, max(1, length(prefer_states))))`. See
+[Take some partitions first](queues.md#take-some-partitions-first) and `FerricStore.Flow.Workers`.
+
 ## Temporary logins and self-renewal
 
 `FerricStore.Workflow.Worker` automatically starts `FerricStore.Flow.LoginKeeper` when the

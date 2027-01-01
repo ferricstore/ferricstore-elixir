@@ -166,7 +166,11 @@ defmodule FerricStore.Workflow.Worker do
       Omit `:worker` to generate a unique per-process pool member name (appending
       cryptographically random hex bytes) so separate BEAM VMs never collide; set `:worker`
       explicitly only when you want a fixed pool member name. Cannot be combined with
-      explicit `:prefer_partitions` in `:claim_opts`.
+      explicit `:prefer_partitions` in `:claim_opts`. The worker sends an initial heartbeat
+      on start (failing fast on older servers), renews every `div(ttl_ms, 3)`, adopts
+      assigned partitions once settling completes (sliced to
+      `min(16, div(64, max(1, length(prefer_states))))`), and sends `FLOW.WORKER_LEAVE`
+      after finishing or releasing held Flows on stop/drain.
     * `:lease_renewal` - `false` lets the leases end `:lease_ms` after the claim, `true`
       unless given. See [The lease of a Flow](#module-the-lease-of-a-flow).
     * `:drain_timeout` - how long running handlers may go on when the worker is stopped by

@@ -31,7 +31,7 @@ The package does not contain it. Download it from the
 [releases](https://github.com/ferricstore/ferricstore2/releases) (Linux and macOS, x64 and arm64):
 
 ```bash
-VERSION=0.2.17 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+VERSION=0.2.18 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
 curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
 export FERRICSTORE_BINARY=$PWD/ferricstore2-v$VERSION-$PLATFORM/ferricstore2
 ```

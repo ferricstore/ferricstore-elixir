@@ -13,7 +13,7 @@ defmodule FerricStore.Architecture.DocumentationContractTest do
   end
 
   test "the release requires ferricstore2 v0.2.17 without changing wire v1" do
-    assert Mix.Project.config()[:version] == "0.24.0"
+    assert Mix.Project.config()[:version] == "0.25.0"
     assert FerricStore.minimum_server_version() == "0.2.17"
     assert FerricStore.SDK.minimum_server_version() == "0.2.17"
     assert FerricStore.server_version_requirement() == "~> 0.2.17"
@@ -29,7 +29,7 @@ defmodule FerricStore.Architecture.DocumentationContractTest do
         do: refute(Version.match?(version, requirement), version)
 
     compatibility = File.read!(Path.join(@root, "lib/ferric_store/compatibility.ex"))
-    assert compatibility =~ "SDK 0.24.0 requires `ferricstore2` `~> 0.2.17`"
+    assert compatibility =~ "SDK 0.25.0 requires `ferricstore2` `~> 0.2.17`"
 
     for path <- ["README.md", "docs/quickstart.md"] do
       assert path |> then(&File.read!(Path.join(@root, &1))) =~ "`~> 0.2.17`"

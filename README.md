@@ -1,6 +1,6 @@
 # FerricStore Elixir SDK
 
-Official Elixir client SDK for the Rust **`ferricstore2`** workflow server (`v0.2.17`).
+Official Elixir client SDK for the Rust **`ferricstore2`** workflow server (`~> 0.2.17`, tested against `v0.2.18`).
 
 Background work that survives a crash. Put a job into a queue, or an order into a workflow, and the server keeps it on disk until it is done: if a worker
 dies in the middle, another one goes on.
@@ -30,7 +30,7 @@ paid for twice, and for work that waits for a person or a timer without holding 
 ```elixir
 def deps do
   [
-    {:ferricstore_sdk, "~> 0.24.0"}
+    {:ferricstore_sdk, "~> 0.25.0"}
   ]
 end
 ```
@@ -40,7 +40,7 @@ You need Elixir 1.20 or newer and the Rust **`ferricstore2`** workflow server (`
 Download `ferricstore2` from the [releases](https://github.com/ferricstore/ferricstore2/releases) (Linux and macOS, x64 and arm64):
 
 ```bash
-VERSION=0.2.17 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+VERSION=0.2.18 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
 curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
 export FERRICSTORE_BINARY=$PWD/ferricstore2-v$VERSION-$PLATFORM/ferricstore2
 ```
@@ -95,7 +95,7 @@ Every public module, function and option is described, with an example; read it 
 | several steps, waiting | [Workflows](docs/workflow.md), [Children](docs/children.md), [Signals](docs/signals.md), [Schedules](docs/schedules.md) |
 | finding mistakes in a workflow before it runs | [Check a workflow](docs/check.md) |
 | what happens when work fails | [Retries and errors](docs/retries.md) |
-| what to store, and finding it again | [Data](docs/data.md), [Queries](docs/queries.md), [History](docs/history.md) |
+| what to store, finding it again, and S3 archive | [Data](docs/data.md), [Queries](docs/queries.md), [History](docs/history.md) |
 | how many at once, how much money, who must agree | [Limits, budgets and approvals](docs/governance.md) |
 | legacy key-value API compatibility notes | [Key-value stores](docs/key-value.md) |
 | whole programs | [Use cases](docs/use-cases.md), [Web applications](docs/web.md) |
@@ -106,7 +106,7 @@ All guides are in the [index](docs/index.md).
 
 ## Versions
 
-SDK `0.24.0` requires `ferricstore2` `~> 0.2.17`, and is tested against `ferricstore2` `v0.2.17` over both native TCP and authenticated TLS HTTP/1.1.
+SDK `0.25.0` requires `ferricstore2` `~> 0.2.17`, and is tested against `ferricstore2` `v0.2.18` over both native TCP and authenticated TLS HTTP/1.1. Preferred states (`:prefer_states`), worker heartbeat/pools (`:worker_pool`, `FerricStore.Flow.Workers`), and S3 Flow archive (`FerricStore.Flow.Archive`) require `ferricstore2` `v0.2.18` or newer.
 
 The SDK is a public beta: functions may change before `1.0`. The [changelog](CHANGELOG.md) lists what does.
 

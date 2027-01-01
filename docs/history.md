@@ -130,9 +130,12 @@ a `:ttl_ms`. `FerricStore.Flow.Fork` has the rest.
 ## Archive finished Flows in S3
 
 On `ferricstore2` `v0.2.18` or newer started with an S3 archive (`FERRICSTORE_ARCHIVE_URL` and
-`FERRICSTORE_ARCHIVE_CLASSES`), set `:archive` on a type's policy to keep finished Flows in S3
-once their retention ends. `FerricStore.Flow.get/3` never falls back to S3; use
-`FerricStore.Flow.Archive` to inspect, stream, restore, or permanently erase archived Flows:
+`FERRICSTORE_ARCHIVE_CLASSES`), set `:archive` on a type's policy (`archive: "audit"`, or
+`archive: nil` / `:none` to clear) to keep finished Flows in S3 once their retention ends.
+`FerricStore.Flow.get/3` never falls back to S3; use `FerricStore.Flow.Archive` (or the
+short-style helpers `archive_status/2`, `archive_get/3`, `archive_list/3`, `archive_stream/3`,
+`archive_restore/3`, `archive_erase/3` on `FerricStore.Flow`) to inspect, page, stream, restore,
+or permanently erase archived Flows:
 
 ```elixir
 alias FerricStore.Flow.Archive
@@ -142,8 +145,18 @@ alias FerricStore.Flow.Archive
 
 {:ok, status} = Archive.status(client, objects: false)
 {:ok, archived} = Archive.get(client, "invoice-7", partition_key: "acme", history: 5)
+{:ok, page} = Archive.list(client, "invoice", partition_key: "acme", limit: 100)
 entries = client |> Archive.stream("invoice", partition_key: "acme") |> Enum.to_list()
 {:ok, restored} = Archive.restore(client, "invoice-7", partition_key: "acme")
 {:ok, erased} = Archive.erase(client, "invoice-7", partition_key: "acme")
-_summary = {status.configured, archived, length(entries), restored["state"], erased.flows}
+
+_summary =
+  {status.configured, archived, length(page.flows), length(entries), restored["state"],
+   erased.flows}
 ```
+
+`Archive.get/3` returns `{:ok, nil}` only when no pack holds the Flow and never converts errors
+into `nil`. `Archive.stream/3` pages until `cursor == nil` (including across empty pages) and
+deduplicates `{partition_key, id, version}`. Inspect restore failures with
+`Archive.classify_restore_error/1`. `Archive.erase/3` defaults `:timeout` to `60_000` ms and never
+treats errors or timeouts as done—retry with the same arguments until it returns `{:ok, result}`.

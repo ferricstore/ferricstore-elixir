@@ -4,7 +4,7 @@ defmodule FerricStore.MixProject do
   def project do
     [
       app: :ferricstore_sdk,
-      version: "0.24.0",
+      version: "0.25.0",
       elixir: "~> 1.20",
       description:
         "Official Elixir SDK for the Rust ferricstore2 workflow server over native TCP and stateless HTTP.",

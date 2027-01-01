@@ -23,7 +23,7 @@ New here? Read the [quickstart](quickstart.md), then the [concepts](concepts.md)
   * [Limits, budgets and approvals](governance.md) - how many at once, how much money, who must agree, and what if the other side is down.
   * [Push subscriptions](push.md) - have the server send the work, for the lowest delay.
   * [Queries](queries.md) - find Flows by state, customer or time, and count them.
-  * [History](history.md) - what happened to a Flow, and going back to an earlier point.
+  * [History](history.md) - what happened to a Flow, going back to an earlier point, and S3 archive.
   * [Use cases](use-cases.md) - whole programs: an order, a model call, an import, devices, reminders.
   * [Web applications and serverless](web.md) - Phoenix and functions that live for one request.
 
@@ -45,7 +45,7 @@ New here? Read the [quickstart](quickstart.md), then the [concepts](concepts.md)
 
 ## Server
 
-This SDK targets the Rust **`ferricstore2`** (`v0.2.17`) workflow server. It runs either standalone (native TCP and HTTP/1.1 with TLS) or inside your application via [An embedded node](embedded.md), and provides Flows: queues, workflows, queries, schedules, children, forks, governance limits, budgets, approvals, push subscriptions, zero-attempt worker drain/release, and temporary logins with automatic worker self-renewal.
+This SDK targets the Rust **`ferricstore2`** (`~> 0.2.17`, tested against `v0.2.18`) workflow server. It runs either standalone (native TCP and HTTP/1.1 with TLS) or inside your application via [An embedded node](embedded.md), and provides Flows: queues, workflows, queries, schedules, children, forks, governance limits, budgets, approvals, push subscriptions, preferred states, worker heartbeat/pools, S3 Flow archive, zero-attempt worker drain/release, and temporary logins with automatic worker self-renewal.
 
 ## For those who work on the SDK
 
